@@ -131,7 +131,7 @@ test('passage toolbar, definitions, overflow destinations and recoverable errors
 	await expect(page.getByText('A definition grounded in this passage.')).toBeVisible();
 	expect(requests.at(-1)).toMatchObject({mode:'ask',question:'Define the key words in this passage as this author uses them in context.'});
 	await press(page.getByRole('dialog',{name:'Passage define'}).getByRole('button',{name:'Close',exact:true}));
-	for (const [label, category] of [['History','History'],['Related','Related'],['Research','Academic'],['Testimonials','Testimonials'],['Sermons','Videos']]) {
+	for (const [label, category] of [['History','History'],['Related','Related'],['Academia','Academia'],['Testimonials','Testimonials'],['Sermons','Videos']]) {
 		await more(page);
 		await expect(toolbar.getByRole('button',{name:'More passage actions'})).toHaveAttribute('aria-expanded','true');
 		await press(page.getByRole('menuitem',{name:label,exact:true}));

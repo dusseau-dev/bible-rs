@@ -37,6 +37,13 @@ cache and disables HTML/CDN caching; its new service worker caches only a public
 Browser-local notes, imports, and backups remain on the device.
 Signing out does not encrypt or delete those files. Export a backup before changing devices or origins.
 
+Choose **Settings → Reading → Reader → Swipe** for the vertical verse/chapter reader, or open
+`/read/kjv/john/3?reader=swipe#v16` directly. **Page** returns to the standard reader. The choice
+and reading position are remembered on this device. Passage saves and reflections use the same
+bookmark/note library in both readers and are included in study backups. Research-item likes and
+saves are remembered with browser preferences; those preferences are not part of study exports
+or synchronized across devices. Failed research-choice writes show an error and keep the previous state.
+
 Rollback: retain the last verified **authenticated** deployment and its environment configuration.
 If this is the first private deployment, disable its public URL while repairing it; rolling back to
 an older unauthenticated build would reopen access. No existing library data is migrated or deleted.

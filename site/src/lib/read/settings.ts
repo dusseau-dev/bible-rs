@@ -3,6 +3,7 @@
  * Missing or unreadable fields fall back to the defaults, so older saves keep working.
  */
 import { DEFAULT_CHAPTER, DEFAULT_TRANSLATION, type ContentOptions } from './core';
+import type { ResearchReactions } from './study-reactions.svelte';
 
 export type Theme = 'light' | 'sepia' | 'dark';
 export type Accent = 'ink' | 'oxblood' | 'forest' | 'plum' | 'graphite';
@@ -41,6 +42,8 @@ export interface ShareOptions {
 }
 
 export interface Settings {
+	readerMode: 'page' | 'swipe';
+	researchReactions: ResearchReactions;
 	translation: string;
 	parallel: string[];
 	parallelOn: boolean;
@@ -84,6 +87,8 @@ export const defaultTypography = (): Typography => ({
 });
 
 export const defaultSettings = (): Settings => ({
+	readerMode: 'page',
+	researchReactions: { liked: [], saved: [] },
 	translation: DEFAULT_TRANSLATION,
 	parallel: ['web'],
 	parallelOn: false,
@@ -110,7 +115,7 @@ export const defaultSettings = (): Settings => ({
 		shape: 'portrait',
 		reference: true,
 		translation: true,
-		redLetters: false,
+		redLetters: true,
 		copy: 'reference'
 	},
 	planReminder: false,

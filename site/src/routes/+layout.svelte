@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { Root } from 'react-dom/client';
+	import { page } from '$app/state';
 	import type { LayoutProps } from './$types';
 	import { startPwa } from '../lib/pwa/pwa.svelte';
 	import UpdateNotice from '#lib/pwa/UpdateNotice.svelte';
@@ -9,6 +10,7 @@
 	let checking = $state(false);
 	let sessionError = $state('');
 	let retry = $state(() => {});
+	const swipePrototype = $derived(page.url.searchParams.get('reader') === 'swipe' || (import.meta.env.DEV && page.url.searchParams.get('prototype') === 'swipe'));
 	onMount(startPwa);
 	onMount(() => {
 		const viewport = window.visualViewport;
@@ -68,8 +70,9 @@
 	});
 	$effect(() => { document.documentElement.toggleAttribute('data-session-locked', checking); });
 
-	onMount(() => {
-		if (!import.meta.env.DEV) return;
+	$effect(() => {
+		// Hidden annotation observers must not inspect the prototype's embedded players.
+		if (!import.meta.env.DEV || swipePrototype) return;
 
 		// Agentation is a React component; mount it only in the development browser.
 		const host = document.createElement('div');

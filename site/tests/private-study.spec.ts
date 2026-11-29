@@ -69,7 +69,7 @@ test('shows accurate categories, related citations and discovery states', async 
 	await expect(folio.getByText('Chapter context', { exact: true })).toBeVisible();
 	await expect(folio.getByText(result.sources[0].excerpt)).toHaveCount(0);
 	await expect(folio.getByText(result.guide[0].answer!)).toHaveCount(0);
-	await folio.getByRole('button', { name: /^Academic/ }).click();
+	await folio.getByRole('button', { name: /^Academia/ }).click();
 	await expect(folio.getByText(result.sources[0].excerpt)).toHaveCount(0);
 	await expect(folio.getByText(result.guide[0].answer!)).toBeVisible();
 	await folio.locator('details.credits summary').click();
@@ -164,7 +164,7 @@ test('real Mark 6 evidence leaves History empty when AI is unavailable', async (
  await expect(folio.getByText('AI explanations are unavailable right now. Sources and language data are still available.')).toBeVisible();
  await folio.getByRole('button', { name: /^History/ }).click();
  await expect(folio.locator('.items li')).toHaveCount(0);
- await folio.getByRole('button', { name: /^Academic/ }).click();
+ await folio.getByRole('button', { name: /^Academia/ }).click();
  await expect(folio.locator('.items li').filter({ hasText: 'repent and have faith' })).toHaveCount(1);
  await expect(folio.locator('.items li').filter({ hasText: 'repent and have faith' })).toContainText('CC BY-SA 4.0');
 });

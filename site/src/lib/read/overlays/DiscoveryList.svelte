@@ -1,12 +1,15 @@
 <script lang="ts">
  import { onDestroy, tick } from 'svelte';
- import type { DiscoveryBundle, LessonResponse } from '../discoveries';
+ import type { Discovery, DiscoveryBundle, LessonResponse } from '../discoveries';
  import type { StudyPassage, StudySource } from '../study';
  import type { Category } from '../study-items';
  import { BOOKS } from '../books';
  import DiscoveryLesson from './DiscoveryLesson.svelte';
  import CitedUnit from './CitedUnit.svelte';
- let { bundle, passage, sources, filter = 'all', onrefresh }: { bundle: DiscoveryBundle; passage: StudyPassage; sources: StudySource[]; filter?: Category | 'all'; onrefresh?: () => void } = $props();
+ import StudyCard from './StudyCard.svelte';
+ import type { StudyReactions } from '../study-reactions.svelte';
+ import { studyItemKey, studyPresentation } from '../study-presentation';
+ let { bundle, passage, sources, filter = 'all', onrefresh, cards = false, reactions }: { bundle: DiscoveryBundle; passage: StudyPassage; sources: StudySource[]; filter?: Category | 'all'; onrefresh?: () => void; cards?: boolean; reactions?: StudyReactions } = $props();
  type Entry = { loading: boolean; result?: LessonResponse; scroll: number };
  let entries = $state<Record<string, Entry>>({}), expanded = $state<string | null>(null);
  let root: HTMLElement;
@@ -63,11 +66,7 @@
   } finally { if (generation === current) entries[id].loading = false; }
  }
 </script>
-<div class="discoveries" bind:this={root}>
- {#each visible as discovery (discovery.id)}
-  <article>
-   <p class="category">{discovery.category}</p>
-   <h3><CitedUnit unit={discovery.title} {sources} /></h3>
+{#snippet details(discovery: Discovery)}
    {#each discovery.explanation as unit}<p class="preview"><CitedUnit {unit} {sources} /></p>{/each}
    <p class="preview payoff"><CitedUnit unit={discovery.payoff} {sources} /></p>
    {#if bundle.packetId}
@@ -84,9 +83,24 @@
      {/if}
     </div>
    {/if}
-  </article>
+{/snippet}
+<div class="discoveries" class:cards bind:this={root}>
+ {#each visible as discovery (discovery.id)}
+  {#if cards && reactions}
+   {@const text = [...discovery.explanation.map(unit => unit.text), discovery.payoff.text].join(' ')}
+   {@const presentation = studyPresentation(discovery.category, `${discovery.title.text} ${text}`)}
+   {@const source = sources.find(source => discovery.title.sourceIds.includes(source.id))}
+   {@const scopes = [discovery.title, ...discovery.explanation, discovery.payoff].flatMap(unit => unit.sourceIds).map(id => sources.find(source => source.id === id)?.scope ?? 'related')}
+   <StudyCard title={discovery.title.text} label={presentation.label} icon={presentation.icon} scope={!scopes.length || scopes.includes('related') ? 'related' : scopes.includes('context') ? 'context' : 'direct'} {reactions} itemKey={studyItemKey(discovery.category, discovery.title.text, text, source?.url)} shareText={text} {reference} url={source?.url}>
+    {#snippet heading()}<CitedUnit unit={discovery.title} {sources} />{/snippet}
+    {@render details(discovery)}
+   </StudyCard>
+  {:else}
+   <article><p class="category">{discovery.category}</p><h3><CitedUnit unit={discovery.title} {sources} /></h3>{@render details(discovery)}</article>
+  {/if}
  {/each}
 </div>
 <style>
+ .cards { padding-top:12px; }
  article { padding:22px 0; border-bottom:1px solid var(--separator); min-width:0; } .category { color:var(--accent); font:600 10px var(--font-ui); text-transform:uppercase; letter-spacing:.08em; margin:0 0 8px; } h3 { margin:0 0 12px; font:600 21px/1.35 var(--font-reading); } .preview { font:16px/1.65 var(--font-reading); margin:0 0 12px; } .payoff { color:var(--ink-2); } button { color:var(--accent); min-height:44px; font:600 12px var(--font-ui); text-decoration:underline; text-underline-offset:3px; cursor:pointer; } button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; } .lesson-toolbar { position:sticky; top:var(--sticky-top,0px); z-index:1; display:flex; align-items:center; justify-content:space-between; gap:10px; background:var(--surface); border-block:1px solid var(--separator); font:12px var(--font-ui); margin-top:12px; } .status { color:var(--ink-2); font:12px/1.6 var(--font-ui); } .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); } .discoveries { overflow-wrap:anywhere; }
 </style>
