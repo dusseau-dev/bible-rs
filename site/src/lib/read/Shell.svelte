@@ -85,6 +85,7 @@
 	const INSPECTOR = 344;
 
 	let booted = $state(false);
+	let SwipeReader = $state<import('svelte').Component<{ initialChapter: number; initialVerse: number }> | null>(null);
 	let systemDark = $state(false);
 	/** A phone's sidebar covers the reader rather than pushing it aside. */
 	let phone = $state(false);
@@ -92,6 +93,19 @@
 	let studySheet = $state(false);
 
 	const s = $derived(app.settings);
+	const swipeEnabled = $derived(s.readerMode === 'swipe' && !app.onboarding);
+	$effect(() => {
+		if (!booted || !swipeEnabled || SwipeReader) return;
+		let active = true;
+		void import('./prototype/SwipeReader.svelte').then(module => {
+			if (active) SwipeReader = module.default;
+		}).catch(() => {
+			if (!active) return;
+			s.readerMode = 'page';
+			app.toastNow("Couldn't open Swipe. Try again in Settings → Reading.");
+		});
+		return () => { active = false; };
+	});
 	const parallel = $derived(app.columns().length > 1);
 	const band = $derived((parallel ? COLUMN_HEADS : 0) + (app.resultBand ? SEARCH_BAND : 0));
 	const chrome = $derived(app.focus ? FOCUS_CHROME : TOOLBAR + band);
@@ -128,6 +142,10 @@
 		studyNarrow.addEventListener('change', onStudyNarrow);
 
 		app.adopt(data.restore ? null : addressed(data.translation));
+		const params = new URLSearchParams(location.search);
+		const readerMode = params.get('reader');
+		if (readerMode === 'swipe' || readerMode === 'page') s.readerMode = readerMode;
+		else if (dev && params.get('prototype') === 'swipe') s.readerMode = 'swipe';
 		requestAnimationFrame(() => (booted = true));
 		void boot();
 
@@ -166,9 +184,10 @@
 		const demo = dev && ['demo', 'settings', 'fixture'].some((k) => params.has(k)) ? await import('./demo') : null;
 		if (dev) Object.assign(window, { readApp: app });
 		demo?.configure(app, params);
+		const target = data.restore && !demo ? saved : { chapter: data.chapter, verse: hashVerse > 1 ? hashVerse : 1 };
+		app.here = { ...target };
 		await app.start();
-		if (data.restore && !demo) app.reader?.jump(saved.chapter, saved.verse > 1 ? saved.verse : undefined, false);
-		else if (hashVerse > 1) app.reader?.jump(data.chapter, hashVerse, true);
+		app.reader?.jump(target.chapter, target.verse > 1 ? target.verse : undefined, hashVerse > 1);
 		await demo?.run(app, params);
 		requestAnimationFrame(() => delete document.documentElement.dataset.pending);
 	}
@@ -216,8 +235,18 @@
 			app.core.bundled.includes(s.translation) || app.isLive(s.translation)
 				? chapterPath(app.core.books, s.translation, app.here.chapter)
 				: '/read';
+		const swipe = swipeEnabled;
+		const verse = app.here.verse;
 		const t = setTimeout(() => {
-			if (location.pathname !== path) void goto(path, { shallow: true, replace: true });
+			const url = new URL(location.href);
+			url.pathname = path;
+			url.searchParams.delete('prototype');
+			if (swipe) url.searchParams.set('reader', 'swipe');
+			else url.searchParams.delete('reader');
+			if (swipe) url.hash = verse > 1 ? `v${verse}` : '';
+			else if (location.pathname !== path) url.hash = '';
+			if (`${location.pathname}${location.search}${location.hash}` !== `${url.pathname}${url.search}${url.hash}`)
+				void goto(`${url.pathname}${url.search}${url.hash}`, { shallow: true, replace: true });
 		}, 400);
 		return () => clearTimeout(t);
 	});
@@ -280,14 +309,18 @@
 </svelte:head>
 
 <svelte:window
-	onkeydown={(e) => handleKey(app, e)}
+	onkeydown={(e) => { if (!swipeEnabled) handleKey(app, e); }}
 	ondragover={dragover}
 	ondragleave={(e) => !e.relatedTarget && (importer.dragging = false)}
 	ondrop={drop}
 />
 
 <div class="window" class:booted class:focus={app.focus} aria-busy={!app.core && !app.coreError}>
-	{#if app.onboarding}
+	{#if swipeEnabled && SwipeReader}
+		<SwipeReader initialChapter={app.here.chapter} initialVerse={app.here.verse} />
+	{:else if swipeEnabled && booted}
+		<div role="status">Opening Swipe…</div>
+	{:else if app.onboarding}
 		<Onboarding />
 		<Toasts />
 	{:else}

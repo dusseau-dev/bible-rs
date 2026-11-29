@@ -3,6 +3,11 @@
 	import { getApp } from '../app.svelte';
 	import type { StudyPassage, StudyResult } from '../study';
 	import { Icon, Popover } from '../ui';
+	import ScriptureRuns from '../seo/Runs.svelte';
+	import type { Run, HighlightRange } from '../core';
+
+	let { immersive = false, quoteRuns = [], quoteHighlights = [], reference = '' }: { immersive?: boolean; quoteRuns?: Run[]; quoteHighlights?: HighlightRange[]; reference?: string } = $props();
+	let expanded = $state(false);
 
 	const app = getApp();
 	const refs = app.selectedRefs();
@@ -61,9 +66,7 @@
 	onMount(() => { if (mode !== 'ask') void load(); return () => controller?.abort(); });
 </script>
 
-<Popover {anchor} side="bottom" align="center" gap={10} onclose={close} label="Passage {mode}" radius={15} class="quick-study">
-	<div class="card">
-		<div class="head"><strong>{mode === 'ask' ? 'Ask about this passage' : mode === 'define' ? 'Define in context' : mode === 'simplify' ? 'Explain simply' : 'Explain'}</strong><button type="button" class="close" aria-label="Close" onclick={close}><Icon name="close" size={18} /></button></div>
+{#snippet modeTabs()}
 		<div class="actions" role="group" aria-label="Passage study actions">
 			<button type="button" class:active={mode === 'ask'} aria-pressed={mode === 'ask'} onclick={() => switchMode('ask')}>Ask</button>
 			<button type="button" class:active={mode === 'explain'} aria-pressed={mode === 'explain'} onclick={() => switchMode('explain')}>Explain</button>
@@ -71,6 +74,19 @@
 			<button type="button" class:active={mode === 'simplify'} aria-pressed={mode === 'simplify'} onclick={() => switchMode('simplify')}>Explain simply</button>
 			<button type="button" onclick={() => { close(); app.dispatch({ type: 'goDeeper' }); }}>Deep study</button>
 		</div>
+	{/snippet}
+
+<Popover {anchor} side="bottom" align="center" gap={10} onclose={close} label="Passage {mode}" radius={15} class={['quick-study', immersive ? 'immersive' : '', expanded ? 'expanded' : ''].filter(Boolean).join(' ')}>
+	<div class="card" class:immersive>
+		<div class="head">
+			{#if immersive}
+				<button type="button" class="close" aria-label="Back to reading" onclick={close}><Icon name="chevron-left" size={20} /></button>
+				<div class="selected-passage">{#if !expanded}<blockquote><ScriptureRuns runs={quoteRuns} highlights={quoteHighlights} redLetters={app.settings.typo.redLetters} /></blockquote>{/if}<h2>{reference}</h2></div>
+				<button type="button" class="close" aria-label={expanded ? 'Collapse answer' : 'Expand answer'} aria-expanded={expanded} onclick={() => expanded = !expanded}><Icon name={expanded ? 'contract' : 'expand'} size={20} /></button>
+			{:else}<strong>{mode === 'ask' ? 'Ask about this passage' : mode === 'define' ? 'Define in context' : mode === 'simplify' ? 'Explain simply' : 'Explain'}</strong><button type="button" class="close" aria-label="Close" onclick={close}><Icon name="close" size={18} /></button>{/if}
+		</div>
+		{#if !immersive}{@render modeTabs()}{/if}
+		<div class="quick-content">
 		{#if mode === 'ask'}
 			<form onsubmit={(event) => { event.preventDefault(); void load(); }}>
 				<input aria-label="Question about passage" maxlength="500" bind:value={question} placeholder="Ask about this passage" />
@@ -89,6 +105,8 @@
 			{/if}
 			{#if (mode === 'ask' || mode === 'define') && !result.answer && !result.message}<p class="message">The sources do not support an answer to that question yet.</p>{/if}
 		{/if}
+		</div>
+		{#if immersive}{@render modeTabs()}{/if}
 	</div>
 </Popover>
 
@@ -116,4 +134,13 @@
 	.error { color:var(--danger); }
 	@media (pointer:coarse) { .head .close, .actions button, .submit { min-height:44px; min-width:44px; } }
 	@media (max-width:600px) { :global(.quick-study) { left:max(8px,env(safe-area-inset-left)) !important; right:max(8px,env(safe-area-inset-right)) !important; top:auto !important; bottom:calc(var(--keyboard-inset, 0px) + max(8px,env(safe-area-inset-bottom))) !important; border-radius:20px !important; } .card { width:auto; max-height:calc(var(--visual-height, 100dvh) - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); } form { flex-direction:column; } .submit { align-self:flex-start; min-width:92px; min-height:44px; } }
+	.card.immersive { display:flex; flex-direction:column; width:100%; height:min(76dvh,760px); max-height:none; padding:24px 16px 8px; overflow:hidden; }
+	.immersive .head { flex:none; align-items:start; gap:10px; padding-bottom:16px; }
+	.immersive .close { width:44px; min-width:44px; height:44px; border-radius:50%; }
+	.selected-passage { flex:1; min-width:0; }
+	.selected-passage blockquote { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; margin:0 0 10px; font:19px/1.5 var(--font-reading); }
+	.selected-passage h2 { margin:0; color:var(--ink-2); font:12px/1.6 var(--font-ui); }
+	.immersive .quick-content { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 8px 20px; }
+	.immersive .actions { flex:none; gap:12px; border-top:1px solid var(--separator); border-bottom:0; margin:0; padding:4px 8px max(4px,env(safe-area-inset-bottom,0px)); }
+	.immersive .actions button { min-height:48px; }
 </style>

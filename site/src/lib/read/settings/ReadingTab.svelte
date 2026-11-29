@@ -3,6 +3,8 @@
 	the theme, the text's size, spacing and measure, and how verses are laid out.
 -->
 <script lang="ts">
+	import { tick } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { getApp } from '../app.svelte';
 	import { shortcutText } from '../keyboard';
 	import { defaultTypography, type Theme } from '../settings';
@@ -44,6 +46,28 @@
 	}
 
 	let chars = $derived(Math.round(typo.measure * CHARS_PER_EM));
+
+	async function changeReader(mode: 'page' | 'swipe') {
+		const { chapter, verse } = app.here;
+		const url = new URL(location.href);
+		url.pathname = new URL(app.chapterHref(chapter), location.href).pathname;
+		url.searchParams.delete('prototype');
+		url.searchParams.set('reader', mode);
+		url.hash = verse > 1 ? `v${verse}` : '';
+		try {
+			// Commit the entry URL before changing the view: an immediate reload must agree.
+			await goto(`${url.pathname}${url.search}${url.hash}`, { shallow: true, replace: true });
+		} catch {
+			app.settingsTab = null;
+			app.toastNow("Couldn't change readers. Try again in Settings → Reading.");
+			return;
+		}
+		app.settings.readerMode = mode;
+		app.saveSettingsNow();
+		app.settingsTab = null;
+		await tick();
+		app.reader?.jump(chapter, verse, false);
+	}
 </script>
 
 <div class="preview-card">
@@ -53,6 +77,20 @@
 	</p>
 </div>
 <p class="preview-note">Preview updates as you change settings.</p>
+
+<h3 class="group-title">Reader</h3>
+<div class="rows">
+	<div class="row">
+		<span class="row-label">Reading experience</span>
+		<Segmented
+			options={[{ value: 'page', label: 'Page' }, { value: 'swipe', label: 'Swipe' }]}
+			value={app.settings.readerMode}
+			onchange={changeReader}
+			layout="fit"
+			label="Reader"
+		/>
+	</div>
+</div>
 
 <h3 class="group-title">Theme</h3>
 <div class="themes" role="radiogroup" aria-label="Theme">

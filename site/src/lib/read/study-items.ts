@@ -4,7 +4,7 @@ import { TESTIMONIAL_PLATFORMS, VIDEO_PLATFORMS, type EvidenceScope, type StudyR
 export const categories = [
 	{ id: 'history', label: 'History' },
 	{ id: 'related', label: 'Related' },
-	{ id: 'academic', label: 'Academic' },
+	{ id: 'academic', label: 'Academia' },
 	{ id: 'reflection', label: 'Reflection' },
 	{ id: 'testimonials', label: 'Testimonials' },
 	{ id: 'videos', label: 'Videos' }
@@ -78,7 +78,7 @@ export function itemsFrom(r: StudyResult): Item[] {
 		add({ category: 'academic', kind: 'Paper', text: paper.title, meta: [paper.authors, paper.year, scopeNote[paper.scope]].filter(Boolean).join(' · '), links: [{ title: paper.doi ? `DOI ${paper.doi}` : 'Open publication', url: paper.url }], scope: paper.scope });
 	for (const story of r.testimonials) {
 		const platform = TESTIMONIAL_PLATFORMS[story.platform ?? 'crosswalk'];
-		add({ category: 'testimonials', kind: platform, text: story.excerpt || story.title, meta: [story.author, story.theme ? capitalized(story.theme) : scopeNote[story.scope]].filter(Boolean).join(' · '), links: [{ title: `Read on ${platform}`, url: story.url }], scope: story.scope });
+		add({ category: 'testimonials', kind: platform, title: story.title, text: story.excerpt || story.title, meta: [story.author, story.theme ? capitalized(story.theme) : scopeNote[story.scope]].filter(Boolean).join(' · '), links: [{ title: `Read on ${platform}`, url: story.url }], scope: story.scope });
 	}
 	for (const video of r.videos)
 		add({ category: 'videos', kind: VIDEO_PLATFORMS[video.platform].label, text: video.title, meta: [video.channel, video.durationSeconds ? videoTime(video.durationSeconds) : '', scopeNote[video.scope]].filter(Boolean).join(' · '), links: [{ title: `Open on ${VIDEO_PLATFORMS[video.platform].name}`, url: video.url }], scope: video.scope, video });

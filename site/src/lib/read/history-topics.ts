@@ -3,37 +3,43 @@
 /** The six lenses that steer history notes and the choice of book-context evidence. The study panel shows each `label` on history notes. */
 export const HISTORY_TOPICS = [
 	{
-		label: 'Land & environment',
+		label: 'Geography and environment',
+		icon: 'globe',
 		focus: 'land, climate, water, resources, disease, and location',
 		questions: 'Where could people live? What could they grow? What made travel, trade, or defense easy or difficult?',
 		keywords: ['river', 'sea', 'lake', 'desert', 'wilderness', 'mountain', 'valley', 'rain', 'drought', 'famine', 'plague', 'disease', 'leprosy', 'harvest', 'region', 'border', 'climate', 'spring', 'well']
 	},
 	{
-		label: 'Economy',
+		label: 'Economics',
+		icon: 'coins',
 		focus: 'production, labor, trade, property, money, and taxation',
 		questions: 'How did people meet their needs? Who controlled resources? Who received the surplus?',
 		keywords: ['silver', 'gold', 'money', 'coin', 'denarius', 'shekel', 'tax', 'tribute', 'tithe', 'trade', 'merchant', 'market', 'wage', 'debt', 'property', 'inheritance', 'land', 'field', 'vineyard', 'flock', 'farm']
 	},
 	{
-		label: 'Government & law',
+		label: 'Politics and power',
+		icon: 'landmark',
 		focus: 'governments, laws, institutions, warfare, and relations between states',
 		questions: 'Who could make decisions? How were rules enforced? Why did people obey or resist?',
 		keywords: ['king', 'kingdom', 'empire', 'emperor', 'governor', 'ruler', 'roman', 'rome', 'assyria', 'babylon', 'persia', 'egypt', 'herod', 'army', 'war', 'battle', 'siege', 'treaty', 'law', 'court', 'council', 'sanhedrin']
 	},
 	{
 		label: 'Society',
+		icon: 'people',
 		focus: 'families, classes, communities, population, and everyday life',
 		questions: 'How were people organized? Who had status, rights, or opportunities? Whose work sustained society?',
 		keywords: ['family', 'household', 'clan', 'tribe', 'marriage', 'widow', 'orphan', 'slave', 'servant', 'elder', 'village', 'shepherd', 'fisherman', 'peasant', 'poor', 'wealthy', 'status', 'honor', 'shame', 'meal']
 	},
 	{
-		label: 'Religion & culture',
+		label: 'Culture and ideas',
+		icon: 'book',
 		focus: 'religion, values, identity, philosophy, education, and art',
 		questions: 'What did people believe? What seemed legitimate, sacred, or worth fighting for?',
 		keywords: ['temple', 'priest', 'sacrifice', 'worship', 'idol', 'gods', 'synagogue', 'sabbath', 'festival', 'passover', 'purity', 'clean', 'custom', 'tradition', 'pharisee', 'sadducee', 'scribe', 'greek', 'covenant']
 	},
 	{
-		label: 'Technology',
+		label: 'Technology and infrastructure',
+		icon: 'tools',
 		focus: 'tools, energy, transport, communication, and practical knowledge',
 		questions: 'What could people actually do? What became cheaper, faster, or newly possible?',
 		keywords: ['road', 'ship', 'boat', 'chariot', 'wall', 'gate', 'tower', 'cistern', 'aqueduct', 'tool', 'iron', 'bronze', 'plow', 'writing', 'scroll', 'letter', 'seal', 'lamp', 'oven', 'building']

@@ -6,6 +6,8 @@ import type { StudyResult, StudyVideo } from '../src/lib/read/study';
 
 const authFile = resolve('playwright/.auth/qa-user.json');
 const test = base.extend({ storageState: async ({}, use) => { await use(existsSync(authFile) ? authFile : undefined); } });
+// Provider fixtures must bypass WebKit's worker network process; PWA tests cover the real worker.
+test.use({ serviceWorkers: 'block' });
 test.beforeEach(async ({ page }) => {
 	await page.goto('/read/kjv/john/3');
 	if (new URL(page.url()).pathname === '/sign-in') {

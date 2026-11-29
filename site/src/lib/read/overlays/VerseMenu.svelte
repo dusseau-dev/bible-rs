@@ -15,10 +15,10 @@
 	const app = getApp();
 	const at = app.verseMenu!;
 	const anchor = document.querySelector<HTMLElement>('.selection-toolbar [aria-label="More passage actions"]') ?? pointRect(at.x, at.y);
-	const studyActions: { label:string; description:string; icon:'history' | 'link' | 'search' | 'quote' | 'book'; category:Category }[] = [
-		{ label:'History', description:'The people, places, and world behind it', icon:'history', category:'history' },
+	const studyActions: { label:string; description:string; icon:'landmark' | 'link' | 'graduation' | 'quote' | 'book'; category:Category }[] = [
+		{ label:'History', description:'The people, places, and world behind it', icon:'landmark', category:'history' },
 		{ label:'Related', description:'Where else Scripture takes this up', icon:'link', category:'related' },
-		{ label:'Research', description:'Academic research and scholarship', icon:'search', category:'academic' },
+		{ label:'Academia', description:'Academic research and scholarship', icon:'graduation', category:'academic' },
 		{ label:'Testimonials', description:'Personal stories connected to the passage', icon:'quote', category:'testimonials' },
 		{ label:'Sermons', description:'Sermons and teaching on YouTube', icon:'book', category:'videos' }
 	];

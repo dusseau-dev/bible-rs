@@ -42,7 +42,7 @@ test('expands one lesson, preserves focus and reuses the result across filters',
  await press(page.getByRole('button', { name: 'Collapse lesson', exact: true })); await expect(first).toBeFocused();
  await press(first); expect(calls).toBe(1);
  await press(page.getByRole('dialog', { name: 'Go deeper passage study' }).getByRole('button', { name: /^History/ }));
- await press(page.getByRole('button', { name: /^Academic/ }));
+ await press(page.getByRole('button', { name: /^Academia/ }));
  await press(page.getByRole('button', { name: 'Read the full lesson' }).first()); expect(calls).toBe(1);
  await expect(page.getByRole('button', { name: /^All/ })).toContainText('3 discoveries');
 });

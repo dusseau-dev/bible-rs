@@ -5,6 +5,7 @@
  */
 import { getContext, setContext } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
+import { StudyReactions } from './study-reactions.svelte';
 import { BOOKS, bookPath, chapterPath } from './books';
 import { Search } from './search.svelte';
 import { deleteImported, importedInfos, storeImported, type ImportResult } from './imports';
@@ -46,6 +47,7 @@ import {
 	loadSettings,
 	saveSettings,
 	STUDY_KEY,
+	SETTINGS_KEY,
 	THEMES,
 	type Accent,
 	type Settings,
@@ -248,6 +250,17 @@ export class ReadApp {
 	share = $state.raw<VerseRef[] | null>(null);
 	studyPassage = $state.raw<StudyPassage | null>(null);
 	studyCategory = $state<import('./study-items').Category | 'all'>('all');
+	researchReactions = new StudyReactions(choices => {
+		try {
+			const settings = { ...$state.snapshot(this.settings), chapter: this.here.chapter, verse: this.here.verse, researchReactions: choices };
+			localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+			this.settings.researchReactions = choices;
+			return true;
+		} catch {
+			this.toastNow("Couldn't save research choices on this device. Check available browser storage.");
+			return false;
+		}
+	});
 	importSheet = $state(false);
 	textPopover = $state(false);
 	focus = $state(false);
@@ -350,6 +363,7 @@ export class ReadApp {
 		else if (!this.info(saved.translation)) saved.translation = this.settings.translation;
 		saved.parallel = saved.parallel.filter((id) => this.info(id) && !this.isLive(id));
 		this.settings = saved;
+		this.researchReactions.restore(saved.researchReactions);
 		this.onboarding = !saved.onboarded && !urlTranslation;
 	}
 

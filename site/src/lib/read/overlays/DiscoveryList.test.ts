@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import DiscoveryList from './DiscoveryList.svelte';
 import { fixtureDiscovery, fixtureLesson, fixturePacket } from '../../server/study/discovery-fixtures';
+import { StudyReactions } from '../study-reactions.svelte';
 let component: ReturnType<typeof mount>;
 afterEach(async () => { if (component) await unmount(component); vi.unstubAllGlobals(); vi.useRealTimers(); document.body.innerHTML = ''; });
 function open() {
@@ -38,4 +39,16 @@ it('bounds pending polling and offers an explicit retry', async () => {
  expect(fetcher).toHaveBeenCalledTimes(30);
  expect(document.body.textContent).toContain('Retry lesson');
  expect(document.body.textContent).toContain('taking longer than expected');
+});
+
+it('keeps cited discoveries and their full lessons usable inside actionable cards', async () => {
+ const packet = fixturePacket(), discovery = fixtureDiscovery(), reactions = new StudyReactions();
+ const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'complete', lesson: fixtureLesson(), sources: packet.documents.map(d => d.source) })));
+ vi.stubGlobal('fetch', fetcher);
+ component = mount(DiscoveryList, { target: document.body, props: { bundle: { packetId: 'packet', promptVersion: '1', evidenceVersion: '1', items: [discovery], research: packet.research }, passage: packet.passage, sources: packet.documents.map(d => d.source), cards: true, reactions } }); flushSync();
+ expect(document.querySelectorAll('.study-card')).toHaveLength(1);
+ document.querySelector<HTMLButtonElement>('[aria-label^="Like "]')!.click(); flushSync(); expect(reactions.liked.size).toBe(1);
+ document.querySelector<HTMLButtonElement>('[aria-label^="Save "]')!.click(); flushSync(); expect(reactions.saved.size).toBe(1);
+ document.querySelector<HTMLButtonElement>('.expand')!.click(); await vi.waitFor(() => expect(document.body.textContent).toContain('The payoff'));
+ expect(fetcher).toHaveBeenCalledOnce(); expect(document.querySelector('[aria-label^="Unlike "]')).not.toBeNull();
 });
