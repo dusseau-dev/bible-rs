@@ -62,7 +62,7 @@
 			app.toastNow("Couldn't change readers. Try again in Settings → Reading.");
 			return;
 		}
-		app.settings.readerMode = mode;
+		app.settings.reader = mode;
 		app.saveSettingsNow();
 		app.settingsTab = null;
 		await tick();
@@ -84,7 +84,7 @@
 		<span class="row-label">Reading experience</span>
 		<Segmented
 			options={[{ value: 'page', label: 'Page' }, { value: 'swipe', label: 'Swipe' }]}
-			value={app.settings.readerMode}
+			value={app.settings.reader}
 			onchange={changeReader}
 			layout="fit"
 			label="Reader"
