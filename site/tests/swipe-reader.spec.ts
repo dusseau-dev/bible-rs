@@ -37,6 +37,13 @@ async function openSwipe(page: Page) {
 	await expect(page.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:16');
 }
 
+/** Study, Ask, Save and Reflect sit behind the verse-actions button; this opens it if it's closed. */
+async function verseAction(page: Page, name: string) {
+	const toggle = page.getByRole('button', { name: 'Verse actions', exact: true });
+	if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+	return page.getByRole('button', { name, exact: true });
+}
+
 test('opens in the swipe reader by default, even over a save from when Page was the default', async ({ page }) => {
 	await page.evaluate(() => {
 		const saved = JSON.parse(localStorage.getItem('bible.read.settings') ?? '{}');
@@ -49,24 +56,33 @@ test('opens in the swipe reader by default, even over a save from when Page was 
 
 test('opens the production swipe reader at a linked verse', async ({ page }) => {
 	await openSwipe(page);
-	await expect(page.getByRole('button', { name: 'Save passage', exact: true })).toBeVisible();
+	const toggle = page.getByRole('button', { name: 'Verse actions', exact: true });
+	const save = page.getByRole('button', { name: 'Save passage', exact: true });
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await expect(save).toBeHidden();
+	await toggle.click();
+	await expect(save).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await expect(save).toBeHidden();
+	await expect(page.getByRole('button', { name: 'Shorts for this verse', exact: true })).toBeVisible();
 });
 
 test('keeps saved passages and reflections after reload and reopening', async ({ page, context }) => {
 	await openSwipe(page);
-	await page.getByRole('button', { name: 'Save passage', exact: true }).click();
-	await page.getByRole('button', { name: 'Reflect on this verse' }).click();
+	await (await verseAction(page, 'Save passage')).click();
+	await (await verseAction(page, 'Reflect on this verse')).click();
 	await page.getByRole('textbox', { name: 'What stays with you?' }).fill('A reflection kept across reader modes.');
 	await page.getByRole('button', { name: 'Save reflection' }).click();
 	await page.reload();
-	await expect(page.getByRole('button', { name: 'Unsave passage', exact: true })).toHaveAttribute('aria-pressed', 'true');
-	await page.getByRole('button', { name: 'Reflect on this verse' }).click();
+	await expect(await verseAction(page, 'Unsave passage')).toHaveAttribute('aria-pressed', 'true');
+	await (await verseAction(page, 'Reflect on this verse')).click();
 	await expect(page.getByRole('textbox', { name: 'What stays with you?' })).toHaveValue('A reflection kept across reader modes.');
 	await page.getByRole('button', { name: 'Back to reading', exact: true }).click();
 	await page.close();
 	const reopened = await context.newPage();
 	await reopened.goto('/read');
-	await expect(reopened.getByRole('button', { name: 'Unsave passage', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await expect(await verseAction(reopened, 'Unsave passage')).toHaveAttribute('aria-pressed', 'true');
 	await expect(reopened.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:16');
 	await reopened.goto('/read/kjv/john/3?reader=page#v16');
 	await expect(reopened.locator('#v16 [data-marker="bookmark"]')).toBeVisible();
@@ -152,19 +168,19 @@ test('remembers a swiped verse and navigating to another book', async ({ page })
 
 test('persists reflection edits on closing and removes saved data deliberately', async ({ page }) => {
 	await openSwipe(page);
-	await page.getByRole('button', { name: 'Save passage', exact: true }).click();
-	await page.getByRole('button', { name: 'Unsave passage', exact: true }).click();
-	await page.getByRole('button', { name: 'Reflect on this verse' }).click();
+	await (await verseAction(page, 'Save passage')).click();
+	await (await verseAction(page, 'Unsave passage')).click();
+	await (await verseAction(page, 'Reflect on this verse')).click();
 	await page.getByRole('textbox', { name: 'What stays with you?' }).fill('A reflection saved when I return to reading.');
 	await page.getByRole('button', { name: 'Back to reading', exact: true }).click();
 	await page.reload();
-	await expect(page.getByRole('button', { name: 'Save passage', exact: true })).toHaveAttribute('aria-pressed', 'false');
-	await page.getByRole('button', { name: 'Reflect on this verse' }).click();
+	await expect(await verseAction(page, 'Save passage')).toHaveAttribute('aria-pressed', 'false');
+	await (await verseAction(page, 'Reflect on this verse')).click();
 	await expect(page.getByRole('textbox', { name: 'What stays with you?' })).toHaveValue('A reflection saved when I return to reading.');
 	await page.getByRole('textbox', { name: 'What stays with you?' }).fill('');
 	await page.getByRole('button', { name: 'Save reflection', exact: true }).click();
 	await page.reload();
-	await expect(page.getByRole('button', { name: 'Reflect on this verse' })).toHaveAttribute('aria-pressed', 'false');
+	await expect(await verseAction(page, 'Reflect on this verse')).toHaveAttribute('aria-pressed', 'false');
 });
 
 
