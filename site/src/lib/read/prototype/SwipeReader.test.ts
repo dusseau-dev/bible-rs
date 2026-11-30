@@ -43,7 +43,7 @@ async function open(note?: string) {
 
 it('stores saved passages in the shared study snapshot', async () => {
 	await open();
-	document.querySelector<HTMLButtonElement>('.save-action')!.click();
+	document.querySelector<HTMLButtonElement>('[aria-label="Save passage"]')!.click();
 	flushSync();
 	expect(app.studyItems('bookmarks').map(item => item.verse)).toContainEqual(verse);
 	app.saveStudyNow();

@@ -39,11 +39,15 @@
 	let pending = $state<{ chapter: number; verse: number } | null>({ chapter: initial - firstBook.firstChapter + 1, verse: untrack(() => initialVerse) });
 	let surface: HTMLDivElement;
 	let researchTrigger: HTMLButtonElement | null = null;
+	/** Study, Ask, Save and Reflect stay folded behind one button so the verse gets the screen. */
+	let actionsOpen = $state(false);
+	let verseTools: HTMLDivElement | undefined = $state();
+	let actionsToggle: HTMLButtonElement | undefined = $state();
 	const researchActions = [
 		{ category: 'history', label: 'History', icon: 'landmark' },
 		{ category: 'testimonials', label: 'Testimonies', icon: 'quote' },
 		{ category: 'academic', label: 'Academia', icon: 'graduation' },
-		{ category: 'videos', label: 'Shorts', icon: 'page' }
+		{ category: 'videos', label: 'Shorts', icon: 'video' }
 	] as const;
 
 	const book = $derived(BOOKS[bookIndex]);
@@ -165,7 +169,7 @@
 	function onscroll() {
 		if (pending || !feed.clientHeight) return;
 		const index = Math.max(0, Math.min(cards.length - 1, Math.round(feed.scrollTop / feed.clientHeight)));
-		if (index !== active) { active = index; hasNavigated = true; syncLocation(); }
+		if (index !== active) { active = index; hasNavigated = true; actionsOpen = false; syncLocation(); }
 	}
 
 	function move(step: number, smooth = true) {
@@ -253,6 +257,7 @@
 
 	function keydown(event: KeyboardEvent) {
 		keyboardInteraction = true;
+		if (event.key === 'Escape' && actionsOpen) { actionsOpen = false; actionsToggle?.focus(); return; }
 		if (overlayOpen || picker?.open || notes?.open || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
 		if (event.target instanceof HTMLElement && event.target.closest('.long-verse')) return;
 		if (event.key === 'ArrowDown' || event.key === 'PageDown') { event.preventDefault(); move(1, false); }
@@ -284,7 +289,10 @@
 	const chapterTitle = (n: number) => bookIndex === 42 ? ({ 1: 'In the beginning', 2: 'Water into wine', 3: 'A love without limit', 4: 'Living water', 5: 'Rise, and walk', 6: 'The bread of life', 7: 'Rivers of living water', 8: 'The light of the world', 9: 'Now I see', 10: 'The good shepherd', 11: 'The resurrection and the life', 12: 'A grain of wheat', 13: 'Love one another', 14: 'Let not your heart be troubled', 15: 'Abide in me', 16: 'Take heart', 17: 'That they may be one', 18: 'The garden and the trial', 19: 'It is finished', 20: 'He is risen', 21: 'Feed my sheep' } as Record<number, string>)[n] : `Chapter ${n}`;
 </script>
 
-<svelte:window onkeydown={keydown} onpointerdown={() => keyboardInteraction = false} />
+<svelte:window onkeydown={keydown} onpointerdown={event => {
+	keyboardInteraction = false;
+	if (actionsOpen && !verseTools?.contains(event.target as Node)) actionsOpen = false;
+}} />
 
 <div class="swipe-prototype" class:keyboard-interaction={keyboardInteraction} data-theme-preview={appearance} bind:this={surface}>
 	<div class="swipe-device">
@@ -322,20 +330,26 @@
 			</div>
 			{#if !hasNavigated && mode === 'verses'}<span class="first-swipe-cue"><Icon name="chevron-up" size={12} />Swipe to continue</span>{/if}
 
-			<nav class="passage-actions" aria-label="Passage interactions">
-				{#if mode === 'verses'}
-					<button class="primary-action" onclick={event => deeper('all', event.currentTarget)} aria-label="Study this verse" disabled={!current}><Icon name="search" size={21} /><span>Study</span></button>
-					<button onclick={event => ask('ask', event.currentTarget)} aria-label="Ask about this passage" disabled={!current}><Icon name="quote" size={21} /><span>Ask</span></button>
-					<button class="save-action" aria-label={isSaved ? 'Unsave passage' : 'Save passage'} aria-pressed={isSaved} onclick={toggleSave} disabled={!current}><Icon name={isSaved ? 'bookmark-fill' : 'bookmark'} size={21} /><span>{isSaved ? 'Saved' : 'Save'}</span></button>
-					<button aria-label="Reflect on this verse" aria-pressed={hasReflection} onclick={event => openNote(event.currentTarget)} disabled={!current}><Icon name="note" size={21} /><span>Reflect</span></button>
-				{:else}<button class="primary-action" aria-label="Focus a verse" onclick={() => switchMode('verses')} disabled={!current}><Icon name="text-size" size={21} /><span>Focus a verse</span></button>{/if}
-			</nav>
 			{#if mode === 'verses'}
-				<nav class="research-shortcuts" aria-label="Explore this verse">
-					{#each researchActions as action}
-						<button aria-label="{action.label} for this verse" onclick={event => deeper(action.category, event.currentTarget)} disabled={!current}><Icon name={action.icon} size={20} /><span>{action.label}</span></button>
-					{/each}
-				</nav>
+				<div class="verse-bar">
+					<nav class="research-shortcuts" aria-label="Explore this verse">
+						{#each researchActions as action}
+							<button aria-label="{action.label} for this verse" title={action.label} onclick={event => deeper(action.category, event.currentTarget)} disabled={!current}><Icon name={action.icon} size={20} /></button>
+						{/each}
+					</nav>
+					<div class="verse-tools" bind:this={verseTools}>
+						<!-- Overlays return focus to the toggle: the action that opened them folds away. -->
+						<div class="passage-actions" class:open={actionsOpen} id="passage-actions" role="group" aria-label="Passage interactions">
+							<button class="primary-action" onclick={() => { actionsOpen = false; deeper('all', actionsToggle); }} aria-label="Study this verse" disabled={!current}><span>Study</span><Icon name="search" size={20} /></button>
+							<button onclick={() => { actionsOpen = false; ask('ask', actionsToggle); }} aria-label="Ask about this passage" disabled={!current}><span>Ask</span><Icon name="quote" size={20} /></button>
+							<button aria-label={isSaved ? 'Unsave passage' : 'Save passage'} aria-pressed={isSaved} onclick={toggleSave} disabled={!current}><span>{isSaved ? 'Saved' : 'Save'}</span><Icon name={isSaved ? 'bookmark-fill' : 'bookmark'} size={20} /></button>
+							<button aria-label="Reflect on this verse" aria-pressed={hasReflection} onclick={() => { actionsOpen = false; openNote(actionsToggle); }} disabled={!current}><span>Reflect</span><Icon name="note" size={20} /></button>
+						</div>
+						<button class="tools-toggle" bind:this={actionsToggle} aria-label="Verse actions" aria-expanded={actionsOpen} aria-controls="passage-actions" onclick={() => actionsOpen = !actionsOpen} disabled={!current}><Icon name="plus" size={20} /></button>
+					</div>
+				</div>
+			{:else}
+				<button class="focus-verse" onclick={() => switchMode('verses')} disabled={!current}><Icon name="text-size" size={18} /><span>Focus a verse</span></button>
 			{/if}
 			<div class="verse-index" role="progressbar" aria-label={mode === 'verses' ? 'Chapter reading progress' : 'Book reading progress'} aria-valuenow={step} aria-valuemin={1} aria-valuemax={stepCount} style:--position={indexPosition}>
 				{#if step !== 1}<span class="index-start" aria-hidden="true">1</span>{/if}<span class="index-current" aria-hidden="true">{step}</span>{#if step !== stepCount}<span class="index-end" aria-hidden="true">{stepCount}</span>{/if}

@@ -8,7 +8,15 @@
 		<link rel="manifest" href="/manifest.webmanifest" />
 		<meta name="apple-mobile-web-app-capable" content="yes" />
 		<meta name="apple-mobile-web-app-title" content="Bible" />
-		<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+		<!-- `default` paints an opaque white status bar on the installed app; this lets each page's own
+		     background run under it (every screen already pads by safe-area-inset-top). -->
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+		<style>
+			/* Translucent status bar text is always white, so keep it legible over light pages. */
+			@media (display-mode: standalone) {
+				html:not([data-theme='dark'])::before { content: ''; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); background: #1c1c1e; z-index: 2147483647; pointer-events: none; }
+			}
+		</style>
 		<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 		<script>
 			try {
