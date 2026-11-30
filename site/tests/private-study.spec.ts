@@ -3,10 +3,12 @@ import { existsSync, mkdirSync, chmodSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import type { StudyResult } from '../src/lib/read/study';
+import { usePageReader } from './page-reader';
 
 const authFile = resolve('playwright/.auth/qa-user.json');
 const test = base.extend({ storageState: async ({}, use) => { await use(existsSync(authFile) ? authFile : undefined); } });
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, context }) => {
+	await usePageReader(context);
 	await page.goto('/read/kjv/john/3');
 	if (new URL(page.url()).pathname === '/sign-in') {
 		await page.getByLabel('Email', { exact: true }).fill('mark@dusseauand.com');

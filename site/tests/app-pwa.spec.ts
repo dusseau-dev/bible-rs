@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { usePageReader } from './page-reader';
 import { resolve } from 'node:path';
 
 const authFile = resolve('playwright/.auth/qa-user.json');
@@ -70,6 +71,7 @@ test('installs a scoped app and serves only a public offline fallback', async ({
 
 test('owner can navigate, study and save notes on phone sizes; offline never replays private pages', async ({ page, context, isMobile }) => {
 	test.setTimeout(90_000);
+	await usePageReader(context);
 	const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
 	if (existsSync(authFile)) {
 		const state = JSON.parse(readFileSync(authFile, 'utf8'));

@@ -37,6 +37,16 @@ async function openSwipe(page: Page) {
 	await expect(page.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:16');
 }
 
+test('opens in the swipe reader by default, even over a save from when Page was the default', async ({ page }) => {
+	await page.evaluate(() => {
+		const saved = JSON.parse(localStorage.getItem('bible.read.settings') ?? '{}');
+		localStorage.setItem('bible.read.settings', JSON.stringify({ ...saved, reader: undefined, readerMode: 'page' }));
+	});
+	await page.goto('/read/kjv/john/3');
+	await expect(page.getByRole('region', { name: 'Swipe Scripture reader', exact: true })).toBeVisible();
+	await expect(page).toHaveURL(/reader=swipe/);
+});
+
 test('opens the production swipe reader at a linked verse', async ({ page }) => {
 	await openSwipe(page);
 	await expect(page.getByRole('button', { name: 'Save passage', exact: true })).toBeVisible();
@@ -65,6 +75,8 @@ test('keeps saved passages and reflections after reload and reopening', async ({
 });
 
 test('lets readers choose Swipe in reading settings and return to Page', async ({ page, isMobile }) => {
+	await page.goto('/read/kjv/john/3?reader=page');
+	await expect(page.locator('#v1 .v').first()).toBeVisible();
 	if (isMobile) {
 		await page.getByRole('button', { name: 'More', exact: true }).click();
 		await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();

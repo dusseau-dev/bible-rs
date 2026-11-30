@@ -93,7 +93,7 @@
 	let studySheet = $state(false);
 
 	const s = $derived(app.settings);
-	const swipeEnabled = $derived(s.readerMode === 'swipe' && !app.onboarding);
+	const swipeEnabled = $derived(s.reader === 'swipe' && !app.onboarding);
 	$effect(() => {
 		if (!booted || !swipeEnabled || SwipeReader) return;
 		let active = true;
@@ -101,7 +101,7 @@
 			if (active) SwipeReader = module.default;
 		}).catch(() => {
 			if (!active) return;
-			s.readerMode = 'page';
+			s.reader = 'page';
 			app.toastNow("Couldn't open Swipe. Try again in Settings → Reading.");
 		});
 		return () => { active = false; };
@@ -143,9 +143,9 @@
 
 		app.adopt(data.restore ? null : addressed(data.translation));
 		const params = new URLSearchParams(location.search);
-		const readerMode = params.get('reader');
-		if (readerMode === 'swipe' || readerMode === 'page') s.readerMode = readerMode;
-		else if (dev && params.get('prototype') === 'swipe') s.readerMode = 'swipe';
+		const reader = params.get('reader');
+		if (reader === 'swipe' || reader === 'page') s.reader = reader;
+		else if (dev && params.get('prototype') === 'swipe') s.reader = 'swipe';
 		requestAnimationFrame(() => (booted = true));
 		void boot();
 

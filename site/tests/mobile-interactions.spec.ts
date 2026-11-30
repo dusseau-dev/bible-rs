@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { existsSync, readFileSync, mkdirSync, chmodSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { usePageReader } from './page-reader';
 
 const authFile = resolve('playwright/.auth/qa-user.json');
 // Mocked provider responses must bypass WebKit's worker network process; app-pwa.spec.ts
@@ -48,6 +49,7 @@ async function more(page: Page) {
 }
 
 test.beforeEach(async ({page, context}) => {
+	await usePageReader(context);
 	runtimeErrors=[]; page.on('pageerror',error=>runtimeErrors.push(error.message));
 	if (existsSync(authFile)) await context.addCookies(JSON.parse(readFileSync(authFile, 'utf8')).cookies);
 	await page.goto('/read/kjv/john/3');

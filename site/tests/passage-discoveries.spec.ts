@@ -1,6 +1,7 @@
 import { test, expect, type Locator } from '@playwright/test';
 import { existsSync, readFileSync, mkdirSync, chmodSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { usePageReader } from './page-reader';
 import { fixtureDiscovery, fixtureLesson, fixturePacket } from '../src/lib/server/study/discovery-fixtures';
 import type { StudyResult } from '../src/lib/read/study';
 const authFile = resolve('playwright/.auth/qa-user.json');
@@ -11,6 +12,7 @@ const discoveries = [1, 2, 3].map((i) => ({ ...fixtureDiscovery(), id: `${i}${i}
 const result: StudyResult = { reference: 'John 3:16', passageText: 'For God so loved the world.', contextText: '', sources, terms: [], claims: [], guide: [], videos: [], papers: [], testimonials: [], answer: null, discoveries: { packetId: '22222222-2222-4222-8222-222222222222', evidenceVersion: 'fixture', promptVersion: 'fixture', items: discoveries, research: { scholarship: 'complete', questions: 'disabled', news: 'failed' } } };
 let errors: string[];
 test.beforeEach(async ({ page, context }) => {
+ await usePageReader(context);
  errors = []; page.on('pageerror', e => errors.push(e.message));
  if (existsSync(authFile)) await context.addCookies(JSON.parse(readFileSync(authFile, 'utf8')).cookies);
  await page.goto('/read/kjv/john/3');

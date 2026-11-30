@@ -42,7 +42,8 @@ export interface ShareOptions {
 }
 
 export interface Settings {
-	readerMode: 'page' | 'swipe';
+	/** Renamed from `readerMode` so saves from when Page was the default open in Swipe. */
+	reader: 'page' | 'swipe';
 	researchReactions: ResearchReactions;
 	translation: string;
 	parallel: string[];
@@ -87,7 +88,7 @@ export const defaultTypography = (): Typography => ({
 });
 
 export const defaultSettings = (): Settings => ({
-	readerMode: 'page',
+	reader: 'swipe',
 	researchReactions: { liked: [], saved: [] },
 	translation: DEFAULT_TRANSLATION,
 	parallel: ['web'],
