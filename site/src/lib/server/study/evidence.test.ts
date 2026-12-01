@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { bookContextNotes, localEvidence, noteReferences, passageFrom, passageVideos } from './evidence';
+import { bookContextNotes, contextRange, localEvidence, noteReferences, passageFrom, passageVideos } from './evidence';
+
+describe('verse study context [story 7]', () => {
+	const verseNumbers = (text: string) => text.split('\n').map(line => Number(line.split(' ')[0]));
+	it('reads the chapter up to the passage, from at most 30 verses before it [AC-1, AC-2, AC-3]', () => {
+		expect(contextRange({ book: 2, chapter: 20, firstVerse: 10, lastVerse: 10 })).toEqual([1, 10]);
+		expect(contextRange({ book: 0, chapter: 1, firstVerse: 1, lastVerse: 1 })).toEqual([1, 1]);
+		expect(contextRange({ book: 18, chapter: 119, firstVerse: 176, lastVerse: 176 })).toEqual([146, 176]);
+		expect(contextRange({ book: 42, chapter: 3, firstVerse: 16, lastVerse: 17 })).toEqual([1, 17]);
+	});
+	it('puts exactly those World English Bible verses in the context and its scripture source [AC-1, AC-4, AC-6]', async () => {
+		const late = await localEvidence({ book: 18, chapter: 119, firstVerse: 176, lastVerse: 176 });
+		expect(verseNumbers(late.contextText)).toEqual(Array.from({ length: 31 }, (_, i) => 146 + i));
+		const lev = await localEvidence({ book: 2, chapter: 20, firstVerse: 10, lastVerse: 10 });
+		expect(verseNumbers(lev.contextText)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
+		expect(lev.sources.find(s => s.id === 'bible:web')?.excerpt).toBe(lev.contextText.slice(0, 5000));
+		const first = await localEvidence({ book: 0, chapter: 1, firstVerse: 1, lastVerse: 1 });
+		expect(verseNumbers(first.contextText)).toEqual([1]);
+	});
+});
 
 describe('passage study evidence', () => {
 	it('rejects invalid and overlong selections', () => {

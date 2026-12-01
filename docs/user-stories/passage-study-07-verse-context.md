@@ -67,6 +67,11 @@ Scenario: Studying an opening verse [AC-2]
 - **Assessment:** Owner review of studies late in long chapters.
 - **Evidence and targets:** None established.
 
+## Progress
+
+- 2026-11-30: AC-1 to AC-5 and AC-7 implemented and unit-tested. The shared-study context version is now `chapter-so-far-1`.
+- AC-6 does not apply as written: the study sheet has no card that displays the context. The context feeds the research, and the `bible:web` source excerpt matches it (unit-tested). Adding a visible context card would be a new decision for the owner.
+
 ## Boundaries
 
 - The swipe reader's Chapter mode has no research actions today. Adding them is out of scope.

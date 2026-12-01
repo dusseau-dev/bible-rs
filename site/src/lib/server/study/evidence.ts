@@ -92,6 +92,11 @@ export function bookContextNotes(data: Record<string, Pick<ChapterData, 'notes'>
 	return picked;
 }
 
+/** How far back a study reads: the chapter up to the passage, from at most this many verses before it. */
+export const CONTEXT_VERSES_BEFORE = 30;
+/** The verses a study reads around a passage: never past its last verse. */
+export const contextRange = (p: StudyPassage): [number, number] => [Math.max(1, p.firstVerse - CONTEXT_VERSES_BEFORE), p.lastVerse];
+
 export async function localEvidence(p: StudyPassage): Promise<{
 	passageText: string;
 	contextText: string;
@@ -109,19 +114,8 @@ export async function localEvidence(p: StudyPassage): Promise<{
 	};
 	const selected = Array.from({ length: p.lastVerse - p.firstVerse + 1 }, (_, i) => p.firstVerse + i);
 	const passageText = selected.map(line).filter(Boolean).join('\n');
-	const blocks = c.chapter('web', index, { versePerLine: false, headings: true, verseNumbers: true }).blocks;
-	const touching = blocks.filter((block) => {
-		const numbers = block.runs.map((run) => run.verse).filter((n) => n > 0);
-		return numbers.some((n) => n >= p.firstVerse && n <= p.lastVerse);
-	});
-	const around = [...new Set(touching.flatMap((block) => block.runs.map((run) => run.verse).filter((n) => n > 0)))].sort(
-		(a, b) => a - b
-	);
-	const startVerse = Math.max(1, p.firstVerse - 3);
-	const endVerse = Math.min(verses.length, p.lastVerse + 3);
-	const context = around.length > 36
-		? Array.from({ length: endVerse - startVerse + 1 }, (_, i) => startVerse + i)
-		: around;
+	const [startVerse, endVerse] = contextRange(p);
+	const context = Array.from({ length: endVerse - startVerse + 1 }, (_, i) => startVerse + i);
 	const contextText = context.map(line).filter(Boolean).join('\n') || passageText;
 	const bibleSource: StudySource = {
 		id: 'bible:web',

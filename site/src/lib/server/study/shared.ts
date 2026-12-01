@@ -10,7 +10,7 @@ import type { ResearchPacket } from './research-packet.js';
  */
 const VERSION = 1;
 /** What a study reads around the passage. Bump it when that changes so old results are not reused. */
-export const CONTEXT_VERSION = 'paragraph-1';
+export const CONTEXT_VERSION = 'chapter-so-far-1';
 export const KEEP_SECONDS = 30 * 86_400;
 export const PARTIAL_SECONDS = 3_600;
 const REFRESH_COMPLETE_MS = 86_400_000;

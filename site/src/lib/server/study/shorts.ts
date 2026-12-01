@@ -2,6 +2,7 @@ import { redis } from '#lib/redis.js';
 import { BOOKS } from '#lib/read/books.js';
 import type { DiscoveryResult, DiscoveryStatus, StudyPassage, StudyVideo } from '#lib/read/study.js';
 import { discoverPassageVideos, passageScope } from './youtube.js';
+import { httpFailure, searchFailed } from './search-log.js';
 
 /** TikTok thumbnail URLs are signed and expire, so social results are cached for a day, not a week. */
 const CACHE_SECONDS = 24 * 60 * 60;
@@ -52,11 +53,11 @@ async function withTikTokEmbed(video: StudyVideo): Promise<StudyVideo | null> {
 	if (video.platform !== 'tiktok') return video;
 	try {
 		const response = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(video.url)}`, { signal: AbortSignal.timeout(5_000) });
-		if (!response.ok) return null;
+		if (!response.ok) { searchFailed('tiktok-preview', await httpFailure(response)); return null; }
 		const body = await response.json() as { title?: string; author_name?: string; thumbnail_url?: string };
 		const thumbnail = body.thumbnail_url?.startsWith('https://') ? body.thumbnail_url : undefined;
 		return { ...video, title: clean(body.title ?? '').slice(0, 180) || video.title, channel: clean(body.author_name ?? '').slice(0, 100) || video.channel, ...(thumbnail ? { thumbnail } : {}) };
-	} catch { return null; }
+	} catch (cause) { searchFailed('tiktok-preview', cause); return null; }
 }
 
 export async function discoverSocialShorts(p: StudyPassage, key: string): Promise<DiscoveryResult<StudyVideo>> {
@@ -73,13 +74,13 @@ export async function discoverSocialShorts(p: StudyPassage, key: string): Promis
 			}),
 			signal: AbortSignal.timeout(10_000)
 		});
-		if (!response.ok) return { items: [], status: 'failed' };
+		if (!response.ok) { searchFailed('exa-social', await httpFailure(response)); return { items: [], status: 'failed' }; }
 		const hits = (await response.json() as { results?: ExaHit[] }).results ?? [];
 		const checked = await Promise.all(shortsFromHits(hits, p).slice(0, 8).map(withTikTokEmbed));
 		const items = checked.filter((video): video is StudyVideo => video !== null).slice(0, 6);
 		if (redis) try { await redis.set(cacheKey, items, { ex: CACHE_SECONDS }); } catch { /* Search results still work. */ }
 		return { items, status: 'complete' };
-	} catch { return { items: [], status: 'failed' }; }
+	} catch (cause) { searchFailed('exa-social', cause); return { items: [], status: 'failed' }; }
 }
 
 /** One status for both searches: a search that is switched off does not count against the other. */

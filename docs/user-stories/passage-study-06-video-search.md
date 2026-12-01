@@ -67,6 +67,11 @@ Scenario: One TikTok preview fails [AC-4]
 - **Assessment:** The logs from AC-1.
 - **Evidence and targets:** No baseline is established. AC-5 is a release check, not an ongoing target.
 
+## Progress
+
+- 2026-11-30: AC-1, AC-3, AC-4 and AC-6 are implemented and unit-tested. Failed searches log `{event:'search-failed', search, reason}` without keys.
+- AC-2 diagnosis: with the local keys, both YouTube searches succeed, but the TikTok/Instagram search through Exa is refused with `401 Invalid API key`. When that search fails, the combined status is `partial`. The fix is to make sure production `EXA_API_KEY` holds the rotated key. Production logs will confirm it. AC-5 is still open.
+
 ## Dependencies
 
 - AC-2 depends on the diagnosis from AC-1, so this story ships in two steps: logging first, then the fix.
