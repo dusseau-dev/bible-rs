@@ -11,6 +11,15 @@
         ],
         "createdAt": "2026-11-27T03:23:02.335Z",
         "reason": "Agent decision: site/README.md documents that the web reader shares the native Mac app's self-hosted Inter and Literata; crates/app/assets/design-tokens.json explicitly sets Inter for UI. Preserve this existing intentional typography."
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "files": [
+          ".context/artifacts/verse-reader-preview/index.html"
+        ],
+        "createdAt": "2026-11-29T18:00:56.743Z",
+        "reason": "Agent decision: this artifact recreates the existing Bible reader, whose controls use Inter; Scripture uses Literata. Preserve the product typography while evaluating navigation."
       }
     ]
   }
