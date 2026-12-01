@@ -1,6 +1,18 @@
 import { expect, it } from 'vitest';
-import { discoveryNotices, emptyCategory } from './discovery-status';
+import { discoveryBadges, discoveryNotices, emptyCategory } from './discovery-status';
 import type { StudyResult } from './study';
+
+it('labels each search problem with the approved badge wording and icon [story 4 AC-2]', () => {
+	const result = { reference: '', passageText: '', contextText: '', sources: [], terms: [], claims: [], videos: [], papers: [], guide: [], testimonials: [], answer: null,
+		discovery: { sources: 'rate_limited', testimonials: 'failed', papers: 'disabled', videos: 'partial' },
+		message: 'No discoveries could be verified from the available evidence. Source excerpts are still available.' } satisfies StudyResult;
+	expect(discoveryBadges(result, 'all').map(b => [b.label, b.icon])).toEqual([
+		['Sources: limit reached', 'clock'], ['Testimonies unavailable', 'warning'], ['Papers off', 'slash-circle'], ['Videos: some missing', 'warning'], ['No verified discoveries', 'info']
+	]);
+	expect(discoveryBadges({ ...result, message: 'AI explanations are unavailable right now. Sources and language data are still available.' }, 'videos').map(b => b.label))
+		.toEqual(['Videos: some missing', 'AI notes unavailable']);
+	expect(discoveryBadges(result, 'all')[2].sentence).toBe('Paper search is not enabled.');
+});
 it('does not describe a disabled or failed search as a completed empty search', () => {
 	for (const status of ['disabled', 'failed', 'rate_limited', 'partial'] as const) {
 		const r = { discovery: { videos: status } } as StudyResult;

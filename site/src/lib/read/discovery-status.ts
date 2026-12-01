@@ -1,10 +1,35 @@
+import type { IconName } from './ui/icons';
 import type { DiscoveryKind, DiscoveryStatus, StudyResult } from './study';
 
 const labels: Record<DiscoveryKind, string> = { sources: 'Additional source search', testimonials: 'Testimonial search', papers: 'Paper search', videos: 'Video search' };
+const shortLabels: Record<DiscoveryKind, string> = { sources: 'Sources', testimonials: 'Testimonies', papers: 'Papers', videos: 'Videos' };
+const sentences: Record<Exclude<DiscoveryStatus, 'complete'>, string> = { disabled: 'is not enabled.', rate_limited: 'has reached its limit. Try again later.', failed: 'is temporarily unavailable.', partial: 'is incomplete. Some results may be missing.' };
+const badgeLabels: Record<Exclude<DiscoveryStatus, 'complete'>, (kind: string) => string> = {
+	disabled: (kind) => `${kind} off`, partial: (kind) => `${kind}: some missing`, failed: (kind) => `${kind} unavailable`, rate_limited: (kind) => `${kind}: limit reached`
+};
+const badgeIcons: Record<Exclude<DiscoveryStatus, 'complete'>, IconName> = { disabled: 'slash-circle', partial: 'warning', failed: 'warning', rate_limited: 'clock' };
+
+/** A search problem as a small closable badge. `status` is what a dismissal remembers. */
+export interface StatusBadge { id: string; status: string; label: string; sentence: string; icon: IconName }
+
+const shownFor = (kind: DiscoveryKind, filter: string) =>
+	filter === 'all' || kind === filter || (filter === 'academic' && (kind === 'sources' || kind === 'papers')) || (filter === 'history' && kind === 'sources');
+
+export function discoveryBadges(result: StudyResult, filter: string): StatusBadge[] {
+	const badges: StatusBadge[] = (Object.entries(result.discovery ?? {}) as [DiscoveryKind, DiscoveryStatus][])
+		.filter((entry): entry is [DiscoveryKind, Exclude<DiscoveryStatus, 'complete'>] => entry[1] !== 'complete' && shownFor(entry[0], filter))
+		.map(([kind, status]) => ({ id: kind, status, label: badgeLabels[status](shortLabels[kind]), sentence: `${labels[kind]} ${sentences[status]}`, icon: badgeIcons[status] }));
+	if (result.message) {
+		const [label, icon]: [string, IconName] = result.message.startsWith('No discoveries could be verified') ? ['No verified discoveries', 'info']
+			: /^(AI explanations|The AI summary)/.test(result.message) ? ['AI notes unavailable', 'info']
+			: ['Discoveries unavailable', 'warning'];
+		badges.push({ id: 'discoveries', status: label, label, sentence: result.message, icon });
+	}
+	return badges;
+}
+
 export function discoveryNotices(result: StudyResult, filter: string): string[] {
-	return (Object.entries(result.discovery ?? {}) as [DiscoveryKind, DiscoveryStatus][])
-		.filter(([kind, status]) => status !== 'complete' && (filter === 'all' || kind === filter || (filter === 'academic' && (kind === 'sources' || kind === 'papers')) || (filter === 'history' && kind === 'sources')))
-		.map(([kind, status]) => `${labels[kind]} ${({ disabled: 'is not enabled.', rate_limited: 'has reached its limit. Try again later.', failed: 'is temporarily unavailable.', partial: 'is incomplete. Some results may be missing.', complete: '' })[status]}`);
+	return discoveryBadges({ ...result, message: undefined }, filter).map((badge) => badge.sentence);
 }
 
 export function emptyCategory(result: StudyResult, filter: string): string {

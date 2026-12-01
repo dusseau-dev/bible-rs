@@ -77,12 +77,14 @@ test('shows accurate categories, related citations and discovery states', async 
 	await expect(folio.getByText(result.guide[0].answer!)).toBeVisible();
 	await folio.locator('details.credits summary').click();
 	await expect(folio.getByText('Aquifer · CC BY-SA 4.0', { exact: true })).toBeVisible();
-	await expect(folio.getByText('Paper search is not enabled.')).toBeVisible();
+	await expect(folio.getByText('Papers off', { exact: true })).toBeVisible();
+	await expect(folio.getByRole('button', { name: 'Paper search is not enabled.', exact: true })).toBeVisible();
 	await folio.getByRole('button', { name: /^Testimonials/ }).click();
-	await expect(folio.getByText('Testimonial search is temporarily unavailable.')).toBeVisible();
+	await expect(folio.getByText('Testimonies unavailable', { exact: true })).toBeVisible();
 	await expect(folio.getByText('No reviewed testimonials are available for this passage.')).toBeVisible();
 	await folio.getByRole('button', { name: /^Videos/ }).click();
-	await expect(folio.getByText('Video search is incomplete. Some results may be missing.')).toBeVisible();
+	await expect(folio.getByText('Videos: some missing', { exact: true })).toBeVisible();
+	await expect(folio.locator('.notice')).toHaveCount(0);
 	await folio.getByRole('button', { name: 'Close study' }).click();
 	// A study already opened is kept on the device, so the finished searches show on another verse.
 	complete = true; await openStudy(17);

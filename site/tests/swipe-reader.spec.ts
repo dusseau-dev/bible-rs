@@ -282,6 +282,90 @@ test('placeholders do not pulse with reduced motion [story 3 AC-9]', async ({ pa
 	expect(await placeholder.evaluate(el => getComputedStyle(el).animationName)).toBe('none');
 });
 
+test('search problems show as small badges that expand and stay closed until their status changes [story 4]', async ({ page }) => {
+	let videos: 'partial' | 'failed' = 'partial';
+	await page.route('**/api/study', route => route.fulfill({ json: historyStudy({
+		discovery: { sources: 'complete', papers: 'disabled', testimonials: 'complete', videos },
+		message: 'No discoveries could be verified from the available evidence. Source excerpts are still available.'
+	}) }));
+	await openSwipe(page);
+	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	const row = folio.getByRole('list', { name: 'Search status' });
+	// History shows only the problems that affect it.
+	await expect(row.getByRole('listitem').locator('.badge-label span')).toHaveText(['No verified discoveries']);
+	await folio.getByRole('button', { name: /^All/ }).click();
+	await expect(row.getByRole('listitem').locator('.badge-label span')).toHaveText(['Papers off', 'Videos: some missing', 'No verified discoveries']);
+	expect(await row.evaluate(el => getComputedStyle(el).flexWrap)).toBe('nowrap');
+	const videoBadge = row.getByRole('button', { name: 'Video search is incomplete. Some results may be missing.', exact: true });
+	await videoBadge.click();
+	await expect(row.getByText('Video search is incomplete. Some results may be missing.')).toBeVisible();
+	await row.getByRole('button', { name: 'Dismiss: Video search is incomplete. Some results may be missing.' }).click();
+	await expect(row.getByText(/Video/)).toHaveCount(0);
+	const close = await row.getByRole('button', { name: /^Dismiss: Paper/ }).boundingBox();
+	expect(close!.height).toBeGreaterThanOrEqual(28);
+	// Same status after reopening: still closed.
+	await folio.getByRole('button', { name: 'Back to reading' }).click();
+	await page.reload();
+	await expect(page.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:16');
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await folio.getByRole('button', { name: /^All/ }).click();
+	await expect(row.getByRole('listitem')).toHaveCount(2);
+	// A new status for that search shows again, on another verse.
+	videos = 'failed';
+	await folio.getByRole('button', { name: 'Back to reading' }).click();
+	await page.getByRole('region', { name: 'Swipe Scripture reader', exact: true }).focus();
+	await page.keyboard.press('ArrowDown');
+	await expect(page.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:17');
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await folio.getByRole('button', { name: /^All/ }).click();
+	await expect(row.getByText('Videos unavailable', { exact: true })).toBeVisible();
+});
+
+const manyCards = () => historyStudy({ sources: Array.from({ length: 12 }, (_, i) => ({ id: `h${i}`, title: `Record ${i + 1}`, author: 'Museum', kind: 'historical_record' as const, scope: 'context' as const, tradition: null, url: `https://example.org/h${i}`, location: '', license: 'Link only', excerpt: `Historical detail number ${i + 1} about water, travel and settlement in the region.` })) });
+
+test('cards rise in once, give way when pressed, and the list snaps [story 8 AC-1 to AC-3]', async ({ page }) => {
+	await page.route('**/api/study', route => route.fulfill({ json: manyCards() }));
+	await openSwipe(page);
+	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	const first = folio.locator('[data-card]').first();
+	await expect(first).toHaveClass(/revealed/);
+	await expect.poll(() => first.evaluate(el => getComputedStyle(el).opacity)).toBe('1');
+	const last = folio.locator('[data-card]').last();
+	await expect(last).not.toHaveClass(/revealed/);
+	expect(await last.evaluate(el => getComputedStyle(el).translate)).toBe('0px 12px');
+	await last.scrollIntoViewIfNeeded();
+	await expect(last).toHaveClass(/revealed/);
+	expect(await folio.locator('.content').evaluate(el => getComputedStyle(el).scrollSnapType)).toMatch(/^y( proximity)?$/);
+	await folio.locator('.content').evaluate(el => { el.scrollTop = 0; });
+	const box = await first.boundingBox();
+	await page.mouse.move(box!.x + 20, box!.y + 40);
+	await page.mouse.down();
+	await expect.poll(() => first.evaluate(el => getComputedStyle(el).scale)).toBe('0.98');
+	await page.mouse.up();
+});
+
+test('a sideways swipe across the cards changes category; a diagonal drag does not [story 8 AC-4, AC-5]', async ({ page }) => {
+	await page.route('**/api/study', route => route.fulfill({ json: manyCards() }));
+	await openSwipe(page);
+	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	const content = folio.locator('.content');
+	const drag = async (dx: number, dy: number) => {
+		const box = (await content.boundingBox())!;
+		const x = box.x + box.width / 2, y = box.y + 120;
+		await content.dispatchEvent('pointerdown', { pointerType: 'touch', pointerId: 7, clientX: x, clientY: y, bubbles: true });
+		await content.dispatchEvent('pointerup', { pointerType: 'touch', pointerId: 7, clientX: x + dx, clientY: y + dy, bubbles: true });
+	};
+	await drag(-60, -60);
+	await expect(folio.getByRole('button', { name: /^History/ })).toHaveAttribute('aria-pressed', 'true');
+	await drag(-100, 10);
+	await expect(folio.getByRole('button', { name: /^Related/ })).toHaveAttribute('aria-pressed', 'true');
+	await drag(100, 0);
+	await expect(folio.getByRole('button', { name: /^History/ })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('shows publisher attribution for live passages', async ({ page }) => {
 	// Public-domain KJV fixture, not licensed NLT text.
 	await page.route('**/api/nlt?*', route => route.fulfill({ json: {

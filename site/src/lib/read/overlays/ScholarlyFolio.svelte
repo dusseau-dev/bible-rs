@@ -7,7 +7,9 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { getApp } from '../app.svelte';
 	import { categories, itemsFrom, studyCounts, type Category } from '../study-items';
-	import { discoveryNotices, emptyCategory } from '../discovery-status';
+	import { discoveryBadges, emptyCategory } from '../discovery-status';
+	import { dismissals } from '../badge-dismissals.svelte';
+	import { reveal } from './reveal';
 	import { STUDY_GROUPS, type DiscoveryKind, type StudyGroup, type StudyResult } from '../study';
 	import { needsRefresh, studyCache, studyKey } from '../study-cache';
 	import { requestStudy } from '../study-stream';
@@ -60,6 +62,35 @@
 	const placeholders = $derived(!result ? (loading ? 3 : 0) : Math.min(4, GROUPS_FOR[filter].filter(g => pending.includes(g)).length * 2));
 	/** Search notices only for groups that have finished; a pending search has not failed. */
 	const settled = $derived(result ? { ...result, discovery: result.discovery && Object.fromEntries(Object.entries(result.discovery).filter(([kind]) => !pending.includes(KIND_GROUP[kind as DiscoveryKind]))) as StudyResult['discovery'] } : null);
+	/** Search problems as small badges; a closed one stays hidden until its status changes. */
+	const badges = $derived(settled ? discoveryBadges(settled, filter).filter((badge) => !dismissals.hidden(badge)) : []);
+	let openBadge = $state<string | null>(null);
+	$effect(() => { if (result && !pending.length && !loading) untrack(() => dismissals.settle(result!)); });
+	/** Cards revealed in this opening of the study; they don't rise again on a category switch. */
+	const seen = new Set<string>();
+
+	// A sideways swipe across the cards moves to the next or previous category (touch only).
+	const ORDER: (Category | 'all')[] = ['all', ...categories.map((c) => c.id)];
+	let slide = $state<'left' | 'right' | null>(null);
+	let swipe: { x: number; y: number; id: number } | null = null;
+	const stillMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.hasAttribute('data-reduce-motion');
+	function swipeStart(event: PointerEvent) {
+		swipe = null;
+		if (!immersive || event.pointerType === 'mouse' || (event.target as Element).closest('.badges, .shelf, .feed-frame, input, textarea')) return;
+		swipe = { x: event.clientX, y: event.clientY, id: event.pointerId };
+	}
+	function swipeEnd(event: PointerEvent) {
+		const start = swipe;
+		swipe = null;
+		if (!start || start.id !== event.pointerId) return;
+		const dx = event.clientX - start.x, dy = event.clientY - start.y;
+		if (Math.abs(dx) < 48 || Math.abs(dx) <= 2 * Math.abs(dy)) return;
+		const next = ORDER[ORDER.indexOf(filter) + (dx < 0 ? 1 : -1)];
+		if (!next) return;
+		slide = null;
+		show(next);
+		if (!stillMotion()) void tick().then(() => { slide = dx < 0 ? 'right' : 'left'; });
+	}
 	type ShownItem = ReturnType<typeof itemsFrom>[number];
 	const itemKey = (item: ShownItem) => studyItemKey(item.category, item.title || item.links[0]?.title || item.kind, item.text, item.links[0]?.url);
 	const keysOf = (r: StudyResult) => [...itemsFrom(r).filter(i => !i.video).map(itemKey), ...(r.discoveries?.items.map(d => d.id) ?? [])];
@@ -94,7 +125,8 @@
 	const apply = (next: StudyResult, nextPending: StudyGroup[], animate: boolean) => applying = applying.then(async () => {
 		const before = new Set(result ? keysOf(result) : []);
 		const anchor = anchorCard();
-		if (animate) {
+		// Arrival motion is for cards streaming in beside ones already shown; a first load uses the entrance.
+		if (animate && result) {
 			const fresh = keysOf(next).filter(key => !before.has(key));
 			if (fresh.length) arrivals = new Map([...arrivals, ...fresh.map((key, i) => [key, Math.min(i, 8)] as const)]);
 		}
@@ -183,7 +215,9 @@
 			<button type="button" class="icon-button" aria-label="Close study" onclick={close}><Icon name="close" size={18} /></button>
 		{/if}
 	</header>
-	<div class="content" class:shorts={immersive && expanded && filter === 'videos'} bind:this={content} bind:clientHeight={contentHeight} onscroll={() => { if (immersive) place().scroll.set(filter, content.scrollTop); }} style:--sticky-top="{immersive ? 0 : chipsHeight}px" style:--feed-max="{Math.max(immersive ? 160 : 320, contentHeight - (immersive ? 0 : chipsHeight) - 28)}px">
+	<!-- The sideways swipe is a touch shortcut for the category tabs, which stay the accessible control. -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="content" class:shorts={immersive && expanded && filter === 'videos'} bind:this={content} bind:clientHeight={contentHeight} onscroll={() => { if (immersive) place().scroll.set(filter, content.scrollTop); }} class:slide-from-right={slide === 'right'} class:slide-from-left={slide === 'left'} onanimationend={(event) => { if (event.target === event.currentTarget || (event.target as Element).parentElement === content) slide = null; }} onpointerdown={swipeStart} onpointerup={swipeEnd} onpointercancel={() => swipe = null} style:--sticky-top="{immersive ? 0 : chipsHeight}px" style:--feed-max="{Math.max(immersive ? 160 : 320, contentHeight - (immersive ? 0 : chipsHeight) - 28)}px">
 		{#if !immersive}
 		<div class="passage-intro">
 			<blockquote class="selection-quote">{selectedQuote ?? result?.passageText ?? 'Reading the selected passage…'}</blockquote>
@@ -193,10 +227,20 @@
 		{/if}
 		{#if error}<p class="alert" role="alert">{error} <button type="button" onclick={() => load(true)}>Retry</button></p>{/if}
 		{#if result && settled}
-			{#each discoveryNotices(settled, filter) as notice}<p class="notice" role="status">{notice}</p>{/each}
-			{#if result.message}<p class="notice">{result.message}</p>{/if}
+			{#if badges.length}
+				<ul class="badges" aria-label="Search status">
+					{#each badges as badge (badge.id)}
+						{@const open = openBadge === badge.id}
+						<li class="badge" class:open>
+							<button type="button" class="badge-label" aria-expanded={open} aria-label={open ? undefined : badge.sentence} onclick={() => openBadge = open ? null : badge.id}><Icon name={badge.icon} size={14} /><span>{open ? badge.sentence : badge.label}</span></button>
+							<button type="button" class="badge-close" aria-label="Dismiss: {badge.sentence}" onclick={() => { dismissals.dismiss(badge); if (open) openBadge = null; }}><Icon name="close" size={12} /></button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			<p class="sr-only" role="status">{badges.map((badge) => badge.sentence).join(' ')}</p>
 			{#if result.discoveries}
-				<DiscoveryList bundle={result.discoveries} {passage} sources={result.sources} {filter} onrefresh={() => load(true)} cards={immersive} reactions={app.researchReactions} arrived={arrivals} />
+				<DiscoveryList bundle={result.discoveries} {passage} sources={result.sources} {filter} onrefresh={() => load(true)} cards={immersive} reactions={app.researchReactions} arrived={arrivals} {seen} />
 				{#if !immersive}<p class="research-status">Research: scholarship {result.discoveries.research.scholarship.replaceAll('_', ' ')} · questions {result.discoveries.research.questions.replaceAll('_', ' ')} · news {result.discoveries.research.news.replaceAll('_', ' ')}</p>{/if}
 			{/if}
 			{#snippet resources()}
@@ -206,7 +250,7 @@
 				<ol class="items" class:cards={immersive}>
 					{#each shown as item (itemKey(item))}
 						{@const key = itemKey(item)}
-						<li data-card class:arrive={arrivals.has(key)} style:--i={arrivals.get(key)}>
+						<li data-card class:arrive={arrivals.has(key)} style:--i={arrivals.get(key)} use:reveal={{ key, seen }}>
 							{#if immersive}
 								{@const title = item.title || item.links[0]?.title || item.kind}
 								{@const presentation = studyPresentation(item.category, `${title} ${item.text}`)}
@@ -262,7 +306,21 @@
 	.passage-intro { padding:22px 0 14px; }
 	.selection-quote { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; line-clamp:3; margin:0; overflow:hidden; font:16px/1.5 var(--font-reading); }
 	.translation { margin:9px 0 0; color:var(--ink-2); font-size:11px; }
-	.notice,.alert { margin:16px 0 0; padding:11px 12px; border-radius:8px; background:var(--fill); }
+	.alert { margin:16px 0 0; padding:11px 12px; border-radius:8px; background:var(--fill); }
+	/* Search status: one row of small closable badges that scrolls sideways rather than wrapping. */
+	.badges { display:flex; gap:6px; margin:0; padding:12px 0 0; list-style:none; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; }
+	.badges::-webkit-scrollbar { display:none; }
+	.badge { flex:none; display:inline-flex; align-items:center; max-width:100%; min-height:28px; border-radius:14px; background:var(--fill); color:var(--ink-2); font:500 12px/16px var(--font-ui); }
+	/* An open badge takes its own full-width line at the front, so its sentence is never cut off. */
+	.badges:has(.badge.open) { flex-wrap:wrap; }
+	.badge.open { flex:1 0 100%; order:-1; border-radius:12px; }
+	.badge-label { display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:0 2px 0 10px; color:inherit; font:inherit; white-space:nowrap; text-align:left; }
+	.badge-label :global(svg) { flex:none; }
+	.badge.open .badge-label { flex:1; padding:6px 2px 6px 10px; white-space:normal; font-size:13px; font-weight:400; line-height:18px; }
+	.badge-close { position:relative; flex:none; display:grid; place-items:center; width:28px; height:28px; border-radius:50%; color:var(--ink-3); }
+	/* The close button looks 28px but takes a 44px touch. */
+	.badge-close::after { content:''; position:absolute; inset:-8px; }
+	.badge-close:active { background:var(--fill-strong); }
 	.alert { color:var(--danger); font-size:12px; }
 	.alert button { margin-left:6px; color:inherit; font-weight:700; text-decoration:underline; }
 	.loading { margin:13px 0 0; }
@@ -296,7 +354,7 @@
 	.links { display:flex; flex-wrap:wrap; gap:5px 12px; margin-top:8px; }
 	.links a { display:inline-flex; align-items:center; gap:3px; color:var(--accent); font-size:12px; text-decoration:underline; text-decoration-color:currentColor; text-underline-offset:2px; }
 	@media (hover:hover) and (pointer:fine) { .links a:hover { text-decoration-color:currentColor; } .icon-button:hover { background:var(--fill); } .chips button:hover:not(.active) { background:var(--fill); } }
-	.loading,.notice { color:var(--ink-2); font-size:12px; }
+	.loading { color:var(--ink-2); font-size:12px; }
 	.folio :global(button:focus-visible),.folio :global(input:focus-visible),.folio :global(a:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
 	@media (max-width:1240px) { .folio { top:auto; left:0; right:0; bottom:0; width:100%; height:min(84dvh,760px); border-radius:16px 16px 0 0; } }
 	@media (max-width:600px) { .folio-header { padding:16px 20px 14px; } .folio-header h2 { font-size:22px; } .folio-header p { font-size:11px; } .content { padding:0 20px max(18px,env(safe-area-inset-bottom)); } .passage-intro { padding-top:16px; } .selection-quote { font-size:15px; -webkit-line-clamp:2; line-clamp:2; } }
@@ -343,10 +401,22 @@
 	.line { width:100%; }
 	.pending { width:6px; height:6px; margin:0 6px; border-radius:50%; background:var(--ink-3); }
 	.count { animation:study-count-in 150ms cubic-bezier(.2,0,0,1); }
-	.items .arrive, .folio :global(.discoveries .arrive) { animation:study-arrive 200ms cubic-bezier(.2,0,0,1) both; animation-delay:calc(var(--i, 0) * 40ms); }
+	/* Cards rise in the first time they scroll into view (reveal.ts): 12px over 220ms. Cards that
+	   stream in mid-study use the arrival values, 8px over 200ms, staggered 40ms. */
+	.folio :global([data-card]) { --rise:12px; --dur:220ms; transition:opacity var(--dur) cubic-bezier(.2,0,0,1), translate var(--dur) cubic-bezier(.2,0,0,1), scale 100ms cubic-bezier(.2,0,0,1); }
+	.folio :global([data-card].arrive) { --rise:8px; --dur:200ms; transition-delay:calc(var(--i, 0) * 40ms), calc(var(--i, 0) * 40ms), 0s; }
+	.folio :global([data-card]:not(.revealed)) { opacity:0; translate:0 var(--rise); }
+	/* A pressed card gives way slightly; a pressed button inside keeps its own feedback. */
+	.immersive :global([data-card]:active:not(:has(button:active, a:active))) { scale:.98; }
+	.immersive .content { scroll-snap-type:y proximity; scroll-padding-top:12px; touch-action:pan-y; }
+	.immersive .content :global([data-card]) { scroll-snap-align:start; }
+	.content.slide-from-right > :global(*) { animation:study-slide-right 240ms cubic-bezier(.2,0,0,1); }
+	.content.slide-from-left > :global(*) { animation:study-slide-left 240ms cubic-bezier(.2,0,0,1); }
 	@keyframes -global-study-pulse { from { opacity:.5; } to { opacity:1; } }
 	@keyframes -global-study-count-in { from { opacity:0; } }
-	@keyframes -global-study-arrive { from { opacity:0; translate:0 8px; } }
-	@media (prefers-reduced-motion:reduce) { .placeholder, .count, .items .arrive, .folio :global(.discoveries .arrive) { animation:none; } }
-	:global(html[data-reduce-motion]) .placeholder, :global(html[data-reduce-motion]) .count, :global(html[data-reduce-motion]) .items .arrive, :global(html[data-reduce-motion] .folio .discoveries .arrive) { animation:none; }
+	@keyframes -global-study-slide-right { from { translate:32px 0; opacity:.4; } }
+	@keyframes -global-study-slide-left { from { translate:-32px 0; opacity:.4; } }
+	@media (prefers-reduced-motion:reduce) { .placeholder, .count, .content > :global(*) { animation:none !important; } .folio :global([data-card]) { transition:none; } .immersive :global([data-card]:active) { scale:1; } }
+	:global(html[data-reduce-motion]) .placeholder, :global(html[data-reduce-motion]) .count, :global(html[data-reduce-motion]) .content > :global(*) { animation:none !important; }
+	:global(html[data-reduce-motion] .folio [data-card]) { transition:none; }
 </style>
