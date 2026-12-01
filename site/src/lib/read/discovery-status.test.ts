@@ -12,6 +12,7 @@ it('labels each search problem with the approved badge wording and icon [story 4
 	expect(discoveryBadges({ ...result, message: 'AI explanations are unavailable right now. Sources and language data are still available.' }, 'videos').map(b => b.label))
 		.toEqual(['Videos: some missing', 'AI notes unavailable']);
 	expect(discoveryBadges(result, 'all')[2].sentence).toBe('Paper search is not enabled.');
+	expect(discoveryBadges(result, 'all').map(b => b.tone)).toEqual(['error', 'error', 'info', 'error', 'info']);
 });
 it('does not describe a disabled or failed search as a completed empty search', () => {
 	for (const status of ['disabled', 'failed', 'rate_limited', 'partial'] as const) {

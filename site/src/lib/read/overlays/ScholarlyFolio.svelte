@@ -231,8 +231,9 @@
 				<ul class="badges" aria-label="Search status">
 					{#each badges as badge (badge.id)}
 						{@const open = openBadge === badge.id}
-						<li class="badge" class:open>
+						<li class="badge {badge.tone}" class:open>
 							<button type="button" class="badge-label" aria-expanded={open} aria-label={open ? undefined : badge.sentence} onclick={() => openBadge = open ? null : badge.id}><Icon name={badge.icon} size={14} /><span>{open ? badge.sentence : badge.label}</span></button>
+							<span class="badge-divider" aria-hidden="true"></span>
 							<button type="button" class="badge-close" aria-label="Dismiss: {badge.sentence}" onclick={() => { dismissals.dismiss(badge); if (open) openBadge = null; }}><Icon name="close" size={12} /></button>
 						</li>
 					{/each}
@@ -310,17 +311,21 @@
 	/* Search status: one row of small closable badges that scrolls sideways rather than wrapping. */
 	.badges { display:flex; gap:6px; margin:0; padding:12px 0 0; list-style:none; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; }
 	.badges::-webkit-scrollbar { display:none; }
-	.badge { flex:none; display:inline-flex; align-items:center; max-width:100%; min-height:28px; border-radius:14px; background:var(--fill); color:var(--ink-2); font:500 12px/16px var(--font-ui); }
+	/* Alert badges: solid red for errors, blue for information, white text; label, a divider, then the close action.
+	   One shade darker than the reference's 500s so 12px white text meets WCAG AA (4.5:1). */
+	.badge { --badge:#2563eb; --badge-divider:#60a5fa; flex:none; display:inline-flex; align-items:center; max-width:100%; min-height:30px; border-radius:6px; background:var(--badge); color:#fff; font:500 12px/16px var(--font-ui); }
+	.badge.error { --badge:#dc2626; --badge-divider:#f87171; }
 	/* An open badge takes its own full-width line at the front, so its sentence is never cut off. */
 	.badges:has(.badge.open) { flex-wrap:wrap; }
-	.badge.open { flex:1 0 100%; order:-1; border-radius:12px; }
-	.badge-label { display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:0 2px 0 10px; color:inherit; font:inherit; white-space:nowrap; text-align:left; }
+	.badge.open { flex:1 0 100%; order:-1; }
+	.badge-label { display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:0 10px; border-radius:6px 0 0 6px; color:inherit; font:inherit; white-space:nowrap; text-align:left; }
 	.badge-label :global(svg) { flex:none; }
-	.badge.open .badge-label { flex:1; padding:6px 2px 6px 10px; white-space:normal; font-size:13px; font-weight:400; line-height:18px; }
-	.badge-close { position:relative; flex:none; display:grid; place-items:center; width:28px; height:28px; border-radius:50%; color:var(--ink-3); }
-	/* The close button looks 28px but takes a 44px touch. */
-	.badge-close::after { content:''; position:absolute; inset:-8px; }
-	.badge-close:active { background:var(--fill-strong); }
+	.badge.open .badge-label { flex:1; padding:6px 10px; white-space:normal; font-size:13px; font-weight:400; line-height:18px; }
+	.badge-divider { flex:none; align-self:center; width:1px; height:20px; background:var(--badge-divider); }
+	.badge-close { position:relative; flex:none; display:grid; place-items:center; width:30px; height:30px; border-radius:0 6px 6px 0; color:#fff; }
+	/* The close button looks 30px but takes a 44px touch. */
+	.badge-close::after { content:''; position:absolute; inset:-7px; }
+	.badge-close:active, .badge-label:active { background:rgb(0 0 0 / .14); }
 	.alert { color:var(--danger); font-size:12px; }
 	.alert button { margin-left:6px; color:inherit; font-weight:700; text-decoration:underline; }
 	.loading { margin:13px 0 0; }

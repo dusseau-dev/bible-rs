@@ -10,7 +10,9 @@ const badgeLabels: Record<Exclude<DiscoveryStatus, 'complete'>, (kind: string) =
 const badgeIcons: Record<Exclude<DiscoveryStatus, 'complete'>, IconName> = { disabled: 'slash-circle', partial: 'warning', failed: 'warning', rate_limited: 'clock' };
 
 /** A search problem as a small closable badge. `status` is what a dismissal remembers. */
-export interface StatusBadge { id: string; status: string; label: string; sentence: string; icon: IconName }
+export interface StatusBadge { id: string; status: string; label: string; sentence: string; icon: IconName; tone: 'error' | 'info' }
+/** A search that is off is information; one that failed, hit its limit or came back short is an error. */
+const badgeTones: Record<Exclude<DiscoveryStatus, 'complete'>, StatusBadge['tone']> = { disabled: 'info', partial: 'error', failed: 'error', rate_limited: 'error' };
 
 const shownFor = (kind: DiscoveryKind, filter: string) =>
 	filter === 'all' || kind === filter || (filter === 'academic' && (kind === 'sources' || kind === 'papers')) || (filter === 'history' && kind === 'sources');
@@ -18,12 +20,12 @@ const shownFor = (kind: DiscoveryKind, filter: string) =>
 export function discoveryBadges(result: StudyResult, filter: string): StatusBadge[] {
 	const badges: StatusBadge[] = (Object.entries(result.discovery ?? {}) as [DiscoveryKind, DiscoveryStatus][])
 		.filter((entry): entry is [DiscoveryKind, Exclude<DiscoveryStatus, 'complete'>] => entry[1] !== 'complete' && shownFor(entry[0], filter))
-		.map(([kind, status]) => ({ id: kind, status, label: badgeLabels[status](shortLabels[kind]), sentence: `${labels[kind]} ${sentences[status]}`, icon: badgeIcons[status] }));
+		.map(([kind, status]) => ({ id: kind, status, label: badgeLabels[status](shortLabels[kind]), sentence: `${labels[kind]} ${sentences[status]}`, icon: badgeIcons[status], tone: badgeTones[status] }));
 	if (result.message) {
-		const [label, icon]: [string, IconName] = result.message.startsWith('No discoveries could be verified') ? ['No verified discoveries', 'info']
-			: /^(AI explanations|The AI summary)/.test(result.message) ? ['AI notes unavailable', 'info']
-			: ['Discoveries unavailable', 'warning'];
-		badges.push({ id: 'discoveries', status: label, label, sentence: result.message, icon });
+		const [label, icon, tone]: [string, IconName, StatusBadge['tone']] = result.message.startsWith('No discoveries could be verified') ? ['No verified discoveries', 'info', 'info']
+			: /^(AI explanations|The AI summary)/.test(result.message) ? ['AI notes unavailable', 'info', 'info']
+			: ['Discoveries unavailable', 'warning', 'error'];
+		badges.push({ id: 'discoveries', status: label, label, sentence: result.message, icon, tone });
 	}
 	return badges;
 }
