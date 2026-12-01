@@ -1,0 +1,160 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+const store = vi.hoisted(() => {
+	const data = new Map<string, { value: unknown; ex?: number }>();
+	const redis = {
+		get: vi.fn(async (key: string) => structuredClone(data.get(key)?.value ?? null)),
+		set: vi.fn(async (key: string, value: unknown, options?: { nx?: boolean; ex?: number }) => {
+			if (options?.nx && data.has(key)) return null;
+			data.set(key, { value: structuredClone(value), ex: options?.ex });
+			return 'OK';
+		}),
+		eval: vi.fn(async (_script: string, [key]: string[], [token]: string[]) => {
+			if (data.get(key)?.value !== token) return 0;
+			data.delete(key);
+			return 1;
+		})
+	};
+	return { data, redis: redis as typeof redis | null };
+});
+vi.mock('#lib/redis.js', () => ({ get redis() { return store.redis; } }));
+vi.mock('$app/env/private', () => ({ CHEAPERINFERENCE_API_KEY: 'fixture-server-key', OPENAI_API_KEY: '' }));
+vi.mock('./limits.js', () => ({ allowStudy: vi.fn(async () => 'allowed'), allowDiscovery: vi.fn(async () => 'disabled'), allowVideoRefresh: vi.fn(async () => false) }));
+vi.mock('./research-packet.js', () => ({ collectResearch: vi.fn() }));
+vi.mock('./discoveries.js', () => ({ selectDiscoveries: vi.fn() }));
+vi.mock('./lesson-store.js', () => ({ savePacket: vi.fn() }));
+vi.mock('./answer.js', () => ({ generateStudy: vi.fn() }));
+import { collectResearch } from './research-packet.js';
+import { selectDiscoveries } from './discoveries.js';
+import { savePacket } from './lesson-store.js';
+import { generateStudy } from './answer.js';
+import { allowStudy } from './limits.js';
+import { POST } from '../../../routes/api/study/+server';
+import { fixturePacket, fixtureDiscovery } from './discovery-fixtures';
+import { KEEP_SECONDS, PARTIAL_SECONDS, sharedKey } from './shared.js';
+import type { StudyResult, StudyStreamEvent } from '#lib/read/study.js';
+
+const passage = fixturePacket().passage;
+const key = sharedKey(passage, 'standard');
+const send = (extra: Record<string, unknown> = {}, owner = 'reader@example.test') => {
+	const url = new URL('https://test.example/api/study');
+	return POST({ url, locals: { ownerEmail: owner }, getClientAddress: () => 'test', request: new Request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passage, mode: 'open', style: 'standard', ...extra }) }) } as Parameters<typeof POST>[0]) as Promise<Response>;
+};
+const stored = () => store.data.get(key) as { value: { cachedAt: number; complete: boolean; result: StudyResult }; ex?: number } | undefined;
+
+beforeEach(() => {
+	store.data.clear();
+	vi.clearAllMocks();
+	for (const name of ['EXA_API_KEY', 'YOUTUBE_API_KEY', 'OPENALEX_API_KEY']) vi.stubEnv(name, '');
+	vi.mocked(collectResearch).mockResolvedValue(fixturePacket());
+	vi.mocked(selectDiscoveries).mockResolvedValue([fixtureDiscovery()]);
+	vi.mocked(savePacket).mockImplementation(async (owner, packet, items) => ({ packetId: owner ? `packet-for-${owner}` : null, evidenceVersion: packet.evidenceVersion, promptVersion: '1', research: packet.research, items }));
+	vi.mocked(allowStudy).mockResolvedValue('allowed');
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
+
+it('stores a complete study for 30 days and serves it to another reader without searching or limits [story 2 AC-1, AC-2, AC-8]', async () => {
+	const first = await (await send()).json() as StudyResult;
+	expect(first.cachedAt).toBeTypeOf('number');
+	expect(stored()?.ex).toBe(KEEP_SECONDS);
+	expect(stored()?.value.result.discoveries?.packetId).toBeNull();
+	vi.clearAllMocks();
+	const second = await (await send({}, 'second@example.test')).json() as StudyResult;
+	expect(collectResearch).not.toHaveBeenCalled();
+	expect(selectDiscoveries).not.toHaveBeenCalled();
+	expect(allowStudy).not.toHaveBeenCalled();
+	expect(second.discoveries?.items).toHaveLength(1);
+	expect(second.discoveries?.packetId).toBe('packet-for-second@example.test');
+});
+
+it('keeps a study with a failed search for only an hour [story 2 AC-4]', async () => {
+	vi.mocked(collectResearch).mockRejectedValueOnce(new Error('provider down'));
+	await send();
+	expect(stored()?.ex).toBe(PARTIAL_SECONDS);
+	expect(stored()?.value.complete).toBe(false);
+});
+
+it('stores passage research only, and never shares Ask mode [story 2 AC-5, AC-9]', async () => {
+	await send();
+	const text = JSON.stringify(stored()?.value);
+	expect(text).not.toContain('reader@example.test');
+	expect(text).not.toContain('packet-for');
+	vi.mocked(generateStudy).mockResolvedValue({ claims: [], guide: [], answer: { text: 'Answer', sourceIds: [] } });
+	const before = store.redis!.set.mock.calls.length;
+	await send({ mode: 'ask', question: 'What does this mean?' });
+	expect(store.redis!.set.mock.calls.slice(before).some(([k]) => String(k).startsWith('bible:study:shared'))).toBe(false);
+});
+
+it('runs a study normally when the shared store fails [story 2 AC-6]', async () => {
+	store.redis!.get.mockRejectedValueOnce(new Error('down'));
+	store.redis!.set.mockRejectedValueOnce(new Error('down')).mockRejectedValueOnce(new Error('down'));
+	const response = await send();
+	expect(response.status).toBe(200);
+	expect((await response.json() as StudyResult).discoveries?.items).toHaveLength(1);
+});
+
+it('runs simultaneous requests for a new passage once [story 2 AC-7]', async () => {
+	let finish!: () => void;
+	vi.mocked(selectDiscoveries).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve([fixtureDiscovery()]); }));
+	const first = send();
+	await vi.waitFor(() => expect(selectDiscoveries).toHaveBeenCalledOnce());
+	const second = send({}, 'second@example.test');
+	finish();
+	const [a, b] = await Promise.all([first, second]).then(r => Promise.all(r.map(x => x.json() as Promise<StudyResult>)));
+	expect(collectResearch).toHaveBeenCalledOnce();
+	expect(a.discoveries?.items).toHaveLength(1);
+	expect(b.discoveries?.items).toHaveLength(1);
+});
+
+it('refreshes a day-old study once, and keeps a complete study when the refresh is worse [story 2 AC-10, AC-11, AC-12]', async () => {
+	await send();
+	const entry = stored()!;
+	entry.value.cachedAt -= 25 * 3_600_000;
+	vi.clearAllMocks();
+	await send({ refresh: true });
+	expect(collectResearch).toHaveBeenCalledOnce();
+	const refreshedAt = stored()!.value.cachedAt;
+	expect(Date.now() - refreshedAt).toBeLessThan(5_000);
+
+	stored()!.value.cachedAt -= 25 * 3_600_000;
+	store.data.delete(`${key}:refresh`);
+	vi.clearAllMocks();
+	vi.mocked(collectResearch).mockRejectedValueOnce(new Error('provider down'));
+	const kept = await (await send({ refresh: true })).json() as StudyResult;
+	expect(collectResearch).toHaveBeenCalledOnce();
+	expect(stored()!.value.complete).toBe(true);
+	expect(kept.discoveries?.items).toHaveLength(1);
+
+	vi.clearAllMocks();
+	await send({ refresh: true });
+	expect(collectResearch).not.toHaveBeenCalled();
+});
+
+it('does not refresh a study that is less than a day old [story 2 AC-10]', async () => {
+	await send();
+	vi.clearAllMocks();
+	await send({ refresh: true });
+	expect(collectResearch).not.toHaveBeenCalled();
+});
+
+it('streams local evidence first, then each group, then the finished study [story 3 AC-1, AC-2]', async () => {
+	const response = await send({ stream: true });
+	expect(response.headers.get('content-type')).toContain('ndjson');
+	const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line) as StudyStreamEvent);
+	const first = events[0];
+	expect(first.type).toBe('progress');
+	if (first.type === 'progress') {
+		expect(first.pending.sort()).toEqual(['discoveries', 'papers', 'testimonials', 'videos']);
+		expect(first.result.sources.length).toBeGreaterThan(0);
+	}
+	const last = events.at(-1)!;
+	expect(last.type).toBe('done');
+	const progress = events.filter(e => e.type === 'progress');
+	expect(progress.at(-1)?.type === 'progress' && progress.at(-1)).toMatchObject({ pending: [] });
+	if (last.type === 'done') expect(last.result.discoveries?.items).toHaveLength(1);
+});
+
+it('streams a stored study as a single finished event [story 3]', async () => {
+	await send();
+	const events = (await (await send({ stream: true })).text()).trim().split('\n').map(line => JSON.parse(line) as StudyStreamEvent);
+	expect(events.map(e => e.type)).toEqual(['done']);
+});

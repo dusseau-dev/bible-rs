@@ -184,6 +184,104 @@ test('persists reflection edits on closing and removes saved data deliberately',
 });
 
 
+const historyStudy = (extra: Partial<StudyResult> = {}): StudyResult => ({
+	reference: 'John 3:16', passageText: 'For God so loved the world.', contextText: '',
+	sources: [{ id: 'history', title: 'Water and travel', author: 'Museum', kind: 'historical_record', scope: 'context', tradition: null, url: 'https://example.org/history', location: '', license: 'Link only', excerpt: 'Fresh water shaped routes and settlements.' }],
+	claims: [], terms: [], guide: [], videos: [], papers: [], testimonials: [], answer: null,
+	discovery: { sources: 'complete', papers: 'complete', testimonials: 'complete', videos: 'complete' }, ...extra
+});
+const studyRequests = (page: Page) => {
+	const bodies: Record<string, unknown>[] = [];
+	page.on('request', request => { if (request.url().endsWith('/api/study')) bodies.push(request.postDataJSON()); });
+	return bodies;
+};
+
+test('reopening a study shows it at once without fetching again, also after a reload [story 1]', async ({ page }) => {
+	await page.route('**/api/study', route => route.fulfill({ json: historyStudy({ refreshAfter: Date.now() + 86_400_000 }) }));
+	const requests = studyRequests(page);
+	await openSwipe(page);
+	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
+	await folio.getByRole('button', { name: 'Back to reading' }).click();
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
+	await expect(folio.locator('.placeholder')).toHaveCount(0);
+	await folio.getByRole('button', { name: /^Academia/ }).click();
+	expect(requests).toHaveLength(1);
+	await page.reload();
+	await expect(page.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:16');
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
+	expect(requests).toHaveLength(1);
+});
+
+test('a failed study is fetched again when reopened [story 1 AC-5]', async ({ page }) => {
+	let calls = 0;
+	await page.route('**/api/study', route => ++calls === 1
+		? route.fulfill({ status: 503, json: { error: 'Study is temporarily unavailable. Try again later.' } })
+		: route.fulfill({ json: historyStudy() }));
+	await openSwipe(page);
+	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await expect(folio.getByRole('alert')).toContainText('temporarily unavailable');
+	await folio.getByRole('button', { name: 'Back to reading' }).click();
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
+	expect(calls).toBe(2);
+});
+
+test('a kept study past its refresh time stays on screen while it refreshes in the background [story 1 AC-1, story 2 AC-10]', async ({ page }) => {
+	await page.route('**/api/study', route => route.fulfill({ json: historyStudy({ refreshAfter: Date.now() - 1 }) }));
+	const requests = studyRequests(page);
+	await openSwipe(page);
+	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
+	await folio.getByRole('button', { name: 'Back to reading' }).click();
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
+	await expect(folio.locator('.placeholder')).toHaveCount(0);
+	await expect.poll(() => requests.length).toBe(2);
+	expect(requests[1]).toMatchObject({ refresh: true, stream: true });
+});
+
+test('while a study loads, placeholder cards and pending tabs replace "Reading the sources" [story 3]', async ({ page }) => {
+	let release!: () => void;
+	const held = new Promise<void>(resolve => { release = resolve; });
+	const local = historyStudy({ discovery: { sources: 'failed', papers: 'failed', testimonials: 'failed', videos: 'failed' } });
+	await page.route('**/api/study', async route => {
+		await held;
+		await route.fulfill({ contentType: 'application/x-ndjson', body: [
+			{ type: 'progress', result: local, pending: ['discoveries', 'papers', 'testimonials', 'videos'] },
+			{ type: 'progress', result: { ...local, discovery: { ...local.discovery!, testimonials: 'complete' } }, pending: ['discoveries', 'papers', 'videos'] },
+			{ type: 'done', result: historyStudy() }
+		].map(event => JSON.stringify(event)).join('\n') + '\n' });
+	});
+	await openSwipe(page);
+	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await expect(folio.locator('.placeholder')).toHaveCount(3);
+	await expect(folio.getByText('Reading the sources')).toHaveCount(0);
+	await expect(folio.getByRole('button', { name: /^History/ }).locator('.pending')).toBeVisible();
+	release();
+	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
+	await expect(folio.locator('.placeholder')).toHaveCount(0);
+	await expect(folio.getByRole('button', { name: /^History/ }).locator('.count')).toBeVisible();
+	await expect(folio.getByText(/temporarily unavailable/)).toHaveCount(0);
+	await expect(folio.getByRole('status').filter({ hasText: 'Study complete' })).toHaveCount(1);
+});
+
+test('placeholders do not pulse with reduced motion [story 3 AC-9]', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.route('**/api/study', () => { /* Held open: the study stays loading. */ });
+	await openSwipe(page);
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	const placeholder = page.getByRole('dialog', { name: 'Go deeper passage study' }).locator('.placeholder').first();
+	await expect(placeholder).toBeVisible();
+	expect(await placeholder.evaluate(el => getComputedStyle(el).animationName)).toBe('none');
+});
+
 test('shows publisher attribution for live passages', async ({ page }) => {
 	// Public-domain KJV fixture, not licensed NLT text.
 	await page.route('**/api/nlt?*', route => route.fulfill({ json: {

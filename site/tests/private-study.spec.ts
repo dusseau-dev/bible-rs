@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, chmodSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import type { StudyResult } from '../src/lib/read/study';
-import { usePageReader } from './page-reader';
+import { clearKeptStudies, usePageReader } from './page-reader';
 
 const authFile = resolve('playwright/.auth/qa-user.json');
 const test = base.extend({ storageState: async ({}, use) => { await use(existsSync(authFile) ? authFile : undefined); } });
@@ -19,6 +19,7 @@ test.beforeEach(async ({ page, context }) => {
 		await page.goto('/read/kjv/john/3');
 	}
 	await expect(page.locator('[data-v="16"]').first()).toBeVisible();
+	await clearKeptStudies(page);
 	await expect(page.locator('.window')).toHaveAttribute('aria-busy', 'false');
 });
 test.afterEach(async ({ context }) => {
@@ -58,8 +59,8 @@ test('shows accurate categories, related citations and discovery states', async 
 		discovery: { sources: 'complete', papers: 'disabled', testimonials: 'failed', videos: 'partial' }
 	};
 	await page.route('**/api/study', route => route.fulfill({ json: { ...result, discovery: complete ? { ...result.discovery, testimonials: 'complete', videos: 'complete' } : result.discovery } }));
-	const openStudy = async () => {
-		await page.locator('#v16 .v').first().click({ button: 'right' });
+	const openStudy = async (verse = 16) => {
+		await page.locator(`#v${verse} .v`).first().click({ button: 'right' });
 		await page.getByRole('button', { name: 'More passage actions' }).click();
 		await page.getByRole('menuitem', { name: /Go deeper/i }).click();
 		await expect(page.getByRole('dialog', { name: 'Go deeper passage study' })).toBeVisible();
@@ -83,7 +84,8 @@ test('shows accurate categories, related citations and discovery states', async 
 	await folio.getByRole('button', { name: /^Videos/ }).click();
 	await expect(folio.getByText('Video search is incomplete. Some results may be missing.')).toBeVisible();
 	await folio.getByRole('button', { name: 'Close study' }).click();
-	complete = true; await openStudy();
+	// A study already opened is kept on the device, so the finished searches show on another verse.
+	complete = true; await openStudy(17);
 	await folio.getByRole('button', { name: /^Testimonials/ }).click();
 	await expect(folio.getByText('No testimonials matched this passage.')).toBeVisible();
 	expect(errors).toEqual([]);

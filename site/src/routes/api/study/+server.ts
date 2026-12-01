@@ -2,11 +2,12 @@ import { json } from '@sveltejs/kit';
 import { readBody } from '#lib/server/body.js';
 import { CHEAPERINFERENCE_API_KEY, OPENAI_API_KEY } from '$app/env/private';
 import type { RequestHandler } from './$types';
-import type { DiscoveryResult, StudyRequest, StudyResult, StudySource, StudyTestimonial } from '#lib/read/study.js';
+import type { DiscoveryResult, StudyGroup, StudyPassage, StudyRequest, StudyResult, StudySource, StudyStreamEvent, StudyTestimonial } from '#lib/read/study.js';
+import type { Discovery } from '#lib/read/discoveries.js';
 import { generateStudy } from '#lib/server/study/answer.js';
 import { localEvidence, passageFrom, passageLabel, passageVideos, verifiedPassageVideos } from '#lib/server/study/evidence.js';
 import { allowDiscovery, allowStudy, allowVideoRefresh } from '#lib/server/study/limits.js';
-import { collectResearch } from '#lib/server/study/research-packet.js';
+import { collectResearch, type ResearchPacket } from '#lib/server/study/research-packet.js';
 import { selectDiscoveries } from '#lib/server/study/discoveries.js';
 import { savePacket } from '#lib/server/study/lesson-store.js';
 import { discover } from '#lib/server/study/research.js';
@@ -15,45 +16,42 @@ import { discoverTestimonials, mergeTestimonials, reviewedTestimonials } from '#
 import { passagePapers, reviewedPapers } from '#lib/server/study/academic.js';
 import { mergeVideos } from '#lib/server/study/youtube.js';
 import { discoverShorts } from '#lib/server/study/shorts.js';
+import { claimShared, isComplete, isStale, readShared, refreshAfter, refreshLockSeconds, releaseShared, sharedKey, writeShared, type SharedStudy } from '#lib/server/study/shared.js';
 
 export const prerender = false;
 export const config = { maxDuration: 90 };
 
 const headers = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' };
 const fail = (status: number, error: string) => json({ error }, { status, headers });
+const UNAVAILABLE = 'Study is temporarily unavailable. Try again later.';
+const TOO_MANY = 'Too many study requests. Try again later.';
 
-export const POST: RequestHandler = async ({ request, getClientAddress, url, locals }) => {
-	const origin = request.headers.get('origin');
-	if (origin && origin !== url.origin) return fail(403, 'Cross-site study requests are not allowed');
-	if (!request.headers.get('content-type')?.startsWith('application/json')) return fail(415, 'Expected JSON');
-	const body = await readBody(request, 8_000);
-	if (body === null) return fail(413, 'The request is too large');
-	let input: Partial<StudyRequest>;
-	try {
-		input = JSON.parse(body) as Partial<StudyRequest>;
-	} catch {
-		return fail(400, 'Invalid request');
-	}
-	const passage = passageFrom(input?.passage);
-	if (!passage || !['open', 'ask', 'explain'].includes(input.mode ?? '') || !['standard', 'simple'].includes(input.style ?? ''))
-		return fail(400, 'Invalid passage or study option');
-	if ([input.aiKey, input.openaiKey].some((key) => key !== undefined && (typeof key !== 'string' || key.length > 256)))
-		return fail(400, 'Invalid API key');
-	if (input.question !== undefined && (typeof input.question !== 'string' || input.question.length > 500))
-		return fail(400, 'Question is too long');
-	if (input.mode === 'ask' && !input.question?.trim()) return fail(400, 'Enter a question');
-	let client = 'unknown';
-	try { client = getClientAddress(); } catch { /* local preview */ }
-	const studyPermission = await allowStudy(client);
-	if (studyPermission === 'rate_limited') return fail(429, 'Too many study requests. Try again later.');
-	if (studyPermission !== 'allowed') return fail(503, 'Study is temporarily unavailable. Try again later.');
+class StudyError extends Error {
+	constructor(readonly status: number, message: string) { super(message); }
+}
 
-	let local: Awaited<ReturnType<typeof localEvidence>>;
-	try {
-		local = await localEvidence(passage);
-	} catch {
-		return fail(400, 'That passage could not be loaded');
-	}
+type Local = Awaited<ReturnType<typeof localEvidence>>;
+type Progress = (result: StudyResult, pending: StudyGroup[]) => void;
+type Run = { result: StudyResult; packet: ResearchPacket | null; discoveries: Discovery[]; transient: boolean };
+
+/** One line per open study, for speed and cache review. No passage text or reader data. */
+const log = (cache: 'hit' | 'miss' | 'refresh' | 'wait', started: number) =>
+	console.info(JSON.stringify({ event: 'study', cache, durationMs: Date.now() - started }));
+
+async function saveFor(owner: string, packet: ResearchPacket, items: Discovery[]) {
+	try { return await savePacket(owner, packet, items); }
+	catch { return savePacket('', packet, items); }
+}
+
+/** A stored study, with a lesson packet of the reader's own so full lessons keep working. */
+async function served(stored: SharedStudy, owner: string): Promise<StudyResult> {
+	const result: StudyResult = { ...stored.result, cachedAt: stored.cachedAt, refreshAfter: refreshAfter(stored) };
+	if (stored.packet && result.discoveries) result.discoveries = await saveFor(owner, stored.packet, stored.discoveries);
+	return result;
+}
+
+async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, local: Local, client: string, owner: string, signal: AbortSignal, onProgress?: Progress): Promise<Run> {
+	const open = input.mode === 'open';
 	const youtubeKey = process.env.YOUTUBE_API_KEY?.trim();
 	const reviewedVideos = passageVideos(passage);
 	const refreshVideo = youtubeKey && reviewedVideos.length > 0 && await allowVideoRefresh();
@@ -75,36 +73,55 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, loc
 		testimonials: reviewedTestimonials(passage),
 		answer: null
 	};
-	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(75_000)]);
-	const packetPromise = input.mode === 'open' ? collectResearch(passage, local.sources, client, exaKey, signal) : null;
+	const pending = new Set<StudyGroup>(open ? ['discoveries', 'testimonials', 'papers', 'videos'] : []);
+	const report = (group: StudyGroup) => { pending.delete(group); onProgress?.(result, [...pending]); };
+	onProgress?.(result, [...pending]);
+
 	const serverAiKey = CHEAPERINFERENCE_API_KEY?.trim() || OPENAI_API_KEY?.trim() || undefined;
-	const [verified, research, community, papers, videos] = await Promise.allSettled([
-		verifiedPassageVideos(passage, refreshVideo ? youtubeKey : undefined),
-		searchExa && input.mode !== 'open' ? discover(passage, exaKey!).then(items => ({ items, status: 'complete' as const })) : Promise.resolve<DiscoveryResult<StudySource>>({ items: [], status: exaPermission as Exclude<typeof exaPermission, 'allowed'> }),
-		exaKey ? discoverTestimonials(passage, local.passageText, exaKey, exaPermission, serverAiKey) : Promise.resolve<DiscoveryResult<StudyTestimonial>>({ items: [], status: 'disabled' }),
-		passagePapers(passage, process.env.OPENALEX_API_KEY?.trim(), client),
-		discoverShorts(passage, youtubeKey, client, searchExa ? exaKey : undefined)
-	]);
-	if (verified.status === 'fulfilled') result.videos = verified.value;
-	if (research.status === 'fulfilled') { result.sources.push(...research.value.items); discovery.sources = research.value.status; }
-	if (community.status === 'fulfilled') { result.testimonials = mergeTestimonials(result.testimonials, community.value.items); discovery.testimonials = community.value.status; }
-	if (papers.status === 'fulfilled') { result.papers = papers.value.items; discovery.papers = papers.value.status; }
-	if (videos.status === 'fulfilled') { result.videos = mergeVideos(result.videos, videos.value.items); discovery.videos = videos.value.status; }
 	const aiKey = serverAiKey || input.aiKey?.trim() || input.openaiKey?.trim();
-	if (input.mode === 'open') {
-		const packet = await packetPromise!;
-		discovery.sources = packet.research.scholarship;
-		const known = new Set(result.sources.map(source => source.id));
-		result.sources.push(...packet.documents.filter(d => !known.has(d.source.id)).map(d => ({ ...d.source, excerpt: d.source.excerpt.slice(0, 600) })));
+	let packet: ResearchPacket | null = null;
+	let discoveries: Discovery[] = [];
+	let transient = false;
+	// Each group lands in the result as soon as it settles, so a slow search holds up only itself.
+	const tasks: Promise<void>[] = [
+		Promise.allSettled([
+			verifiedPassageVideos(passage, refreshVideo ? youtubeKey : undefined),
+			discoverShorts(passage, youtubeKey, client, searchExa ? exaKey : undefined)
+		]).then(([verified, videos]) => {
+			if (verified.status === 'fulfilled') result.videos = verified.value;
+			if (videos.status === 'fulfilled') { result.videos = mergeVideos(result.videos, videos.value.items); discovery.videos = videos.value.status; }
+			report('videos');
+		}),
+		(exaKey ? discoverTestimonials(passage, local.passageText, exaKey, exaPermission, serverAiKey) : Promise.resolve<DiscoveryResult<StudyTestimonial>>({ items: [], status: 'disabled' }))
+			.then((community) => { result.testimonials = mergeTestimonials(result.testimonials, community.items); discovery.testimonials = community.status; }, () => {})
+			.then(() => report('testimonials')),
+		passagePapers(passage, process.env.OPENALEX_API_KEY?.trim(), client)
+			.then((papers) => { result.papers = papers.items; discovery.papers = papers.status; }, () => {})
+			.then(() => report('papers'))
+	];
+	if (open) tasks.push((async () => {
 		try {
-			const items = aiKey ? await selectDiscoveries(packet, aiKey, AbortSignal.any([signal, AbortSignal.timeout(50_000)])) : [];
-			try { result.discoveries = await savePacket(locals?.ownerEmail || '', packet, items); }
-			catch { result.discoveries = await savePacket('', packet, items); }
-			if (!items.length) result.message = aiKey
+			packet = await collectResearch(passage, local.sources, client, exaKey, signal);
+			discovery.sources = packet.research.scholarship;
+			const known = new Set(result.sources.map(source => source.id));
+			result.sources.push(...packet.documents.filter(d => !known.has(d.source.id)).map(d => ({ ...d.source, excerpt: d.source.excerpt.slice(0, 600) })));
+			discoveries = aiKey ? await selectDiscoveries(packet, aiKey, AbortSignal.any([signal, AbortSignal.timeout(50_000)])) : [];
+			result.discoveries = await saveFor(owner, packet, discoveries);
+			if (!discoveries.length) result.message = aiKey
 				? 'No discoveries could be verified from the available evidence. Source excerpts are still available.'
 				: 'AI explanations are unavailable right now. Sources and language data are still available.';
-		} catch { result.message = 'Discoveries are unavailable right now. Source excerpts are still available.'; }
-	} else if (aiKey) {
+		} catch {
+			result.message = 'Discoveries are unavailable right now. Source excerpts are still available.';
+			transient = true;
+		}
+		report('discoveries');
+	})());
+	else tasks.push((searchExa ? discover(passage, exaKey!).then(items => ({ items, status: 'complete' as const })) : Promise.resolve<DiscoveryResult<StudySource>>({ items: [], status: exaPermission as Exclude<typeof exaPermission, 'allowed'> }))
+		.then((research) => { result.sources.push(...research.items); discovery.sources = research.status; }, () => {}));
+	await Promise.all(tasks);
+
+	if (open) return { result, packet, discoveries, transient };
+	if (aiKey) {
 		try {
 			const generated = await generateStudy({
 				passage,
@@ -112,7 +129,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, loc
 				sources: result.sources,
 				terms: local.terms,
 				style: input.style!,
-					question: input.mode === 'ask' ? input.question?.trim() : input.mode === 'explain' ? 'Explain this passage using the reading path and its cited evidence.' : undefined,
+				question: input.mode === 'ask' ? input.question?.trim() : input.mode === 'explain' ? 'Explain this passage using the reading path and its cited evidence.' : undefined,
 				key: aiKey
 			});
 			result.claims = generated.claims;
@@ -127,5 +144,147 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, loc
 			? 'Answers are unavailable right now. Try again later.'
 			: 'AI explanations are unavailable right now. Sources and language data are still available.';
 	}
-	return json(result, { headers });
+	return { result, packet, discoveries, transient };
+}
+
+export const POST: RequestHandler = async ({ request, getClientAddress, url, locals }) => {
+	const started = Date.now();
+	const origin = request.headers.get('origin');
+	if (origin && origin !== url.origin) return fail(403, 'Cross-site study requests are not allowed');
+	if (!request.headers.get('content-type')?.startsWith('application/json')) return fail(415, 'Expected JSON');
+	const body = await readBody(request, 8_000);
+	if (body === null) return fail(413, 'The request is too large');
+	let input: Partial<StudyRequest>;
+	try {
+		input = JSON.parse(body) as Partial<StudyRequest>;
+	} catch {
+		return fail(400, 'Invalid request');
+	}
+	const passage = passageFrom(input?.passage);
+	if (!passage || !['open', 'ask', 'explain'].includes(input.mode ?? '') || !['standard', 'simple'].includes(input.style ?? ''))
+		return fail(400, 'Invalid passage or study option');
+	if ([input.aiKey, input.openaiKey].some((key) => key !== undefined && (typeof key !== 'string' || key.length > 256)))
+		return fail(400, 'Invalid API key');
+	if (input.question !== undefined && (typeof input.question !== 'string' || input.question.length > 500))
+		return fail(400, 'Question is too long');
+	if (input.mode === 'ask' && !input.question?.trim()) return fail(400, 'Enter a question');
+	const owner = locals?.ownerEmail || '';
+	const open = input.mode === 'open';
+	const stream = open && input.stream === true;
+
+	// A study someone has already run is served without searching or using the reader's limits.
+	const key = open ? sharedKey(passage, input.style!) : null;
+	const stored = key ? await readShared(key) : null;
+	let cache: 'miss' | 'refresh' | 'wait' = 'miss';
+	if (stored) {
+		const due = input.refresh === true && isStale(stored) && await claimShared(key!, 'refresh', refreshLockSeconds(stored));
+		if (!due) {
+			const result = await served(stored, owner);
+			log('hit', started);
+			return stream ? streamed(async () => result) : json(result, { headers });
+		}
+		cache = 'refresh';
+	}
+
+	// Readers asking for the same new passage at once share one run.
+	let lease = key && !stored ? await claimShared(key, 'run', 80) : null;
+	if (key && !stored && !lease) cache = 'wait';
+	if (lease) {
+		// Another run may have finished between the first look and taking the lease.
+		const late = await readShared(key!);
+		if (late) {
+			await releaseShared(key!, 'run', lease);
+			const result = await served(late, owner);
+			log('hit', started);
+			return stream ? streamed(async () => result) : json(result, { headers });
+		}
+	}
+	let client = 'unknown';
+	try { client = getClientAddress(); } catch { /* local preview */ }
+	let local: Local;
+	try {
+		local = await localEvidence(passage);
+	} catch {
+		if (lease) await releaseShared(key!, 'run', lease);
+		return fail(400, 'That passage could not be loaded');
+	}
+	const permit = async () => {
+		const permission = await allowStudy(client);
+		if (permission === 'rate_limited') throw new StudyError(429, TOO_MANY);
+		if (permission !== 'allowed') throw new StudyError(503, UNAVAILABLE);
+	};
+	if (cache !== 'wait') {
+		try { await permit(); }
+		catch (cause) {
+			if (lease) await releaseShared(key!, 'run', lease);
+			return fail((cause as StudyError).status, (cause as StudyError).message);
+		}
+	}
+
+	// A shared run finishes even if this reader leaves, so the next reader finds it ready.
+	const signal = open ? AbortSignal.timeout(75_000) : AbortSignal.any([request.signal, AbortSignal.timeout(75_000)]);
+	const execute = async (onProgress?: Progress): Promise<StudyResult> => {
+		try {
+			const run = await runStudy(passage, input, local, client, owner, signal, onProgress);
+			if (!key) return run.result;
+			const complete = isComplete(run.result, run.transient);
+			// A refresh that comes back worse never replaces a complete study.
+			if (!complete && stored?.complete) return served(stored, owner);
+			const entry: SharedStudy = {
+				result: { ...run.result, discoveries: run.result.discoveries && { ...run.result.discoveries, packetId: null } },
+				packet: run.packet, discoveries: run.discoveries, cachedAt: Date.now(), complete
+			};
+			await writeShared(key, entry);
+			return { ...run.result, cachedAt: entry.cachedAt, refreshAfter: refreshAfter(entry) };
+		} finally {
+			if (lease) await releaseShared(key!, 'run', lease);
+		}
+	};
+	const wait = async (onProgress?: Progress): Promise<StudyResult> => {
+		const until = Date.now() + 75_000;
+		while (Date.now() < until) {
+			await new Promise((resolve) => setTimeout(resolve, 750));
+			const found = await readShared(key!);
+			if (found) return served(found, owner);
+			lease = await claimShared(key!, 'run', 80);
+			if (lease) {
+				try { await permit(); } catch (cause) { await releaseShared(key!, 'run', lease); lease = null; throw cause; }
+				return execute(onProgress);
+			}
+		}
+		throw new StudyError(503, UNAVAILABLE);
+	};
+	const produce = (onProgress?: Progress) => (cache === 'wait' ? wait(onProgress) : execute(onProgress));
+
+	if (stream) return streamed(produce, () => log(cache, started));
+	try {
+		const result = await produce();
+		if (open) log(cache, started);
+		return json(result, { headers });
+	} catch (cause) {
+		if (cause instanceof StudyError) return fail(cause.status, cause.message);
+		throw cause;
+	}
 };
+
+/** Newline-delimited JSON: progress snapshots as each group lands, then the finished study. */
+function streamed(produce: (onProgress: Progress) => Promise<StudyResult>, finished?: () => void): Response {
+	const encoder = new TextEncoder();
+	const body = new ReadableStream<Uint8Array>({
+		async start(controller) {
+			const send = (event: StudyStreamEvent) => {
+				try { controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { /* The reader left; the run still completes. */ }
+			};
+			try {
+				const result = await produce((snapshot, pending) => send({ type: 'progress', result: snapshot, pending }));
+				send({ type: 'done', result });
+				finished?.();
+			} catch (cause) {
+				send({ type: 'error', error: cause instanceof StudyError ? cause.message : 'The study could not load' });
+			} finally {
+				try { controller.close(); } catch { /* Already closed by the reader. */ }
+			}
+		}
+	});
+	return new Response(body, { headers: { ...headers, 'content-type': 'application/x-ndjson; charset=utf-8' } });
+}
