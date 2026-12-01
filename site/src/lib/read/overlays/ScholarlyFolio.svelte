@@ -311,18 +311,18 @@
 	/* Search status: one row of small closable badges that scrolls sideways rather than wrapping. */
 	.badges { display:flex; gap:6px; margin:0; padding:12px 0 0; list-style:none; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; }
 	.badges::-webkit-scrollbar { display:none; }
-	/* Alert badges: solid red for errors, blue for information, white text; label, a divider, then the close action.
-	   One shade darker than the reference's 500s so 12px white text meets WCAG AA (4.5:1). */
-	.badge { --badge:#2563eb; --badge-divider:#60a5fa; flex:none; display:inline-flex; align-items:center; max-width:100%; min-height:30px; border-radius:6px; background:var(--badge); color:#fff; font:500 12px/16px var(--font-ui); }
-	.badge.error { --badge:#dc2626; --badge-divider:#f87171; }
+	/* Alert badges in the theme's own colours: information takes the brand accent, errors the theme's danger red.
+	   Both follow light, sepia and dark (tokens.css); label, a divider, then the close action. */
+	.badge { flex:none; display:inline-flex; align-items:center; max-width:100%; min-height:30px; border-radius:6px; background:var(--accent); color:var(--on-accent); font:500 12px/16px var(--font-ui); }
+	.badge.error { background:var(--danger); color:var(--paper); }
 	/* An open badge takes its own full-width line at the front, so its sentence is never cut off. */
 	.badges:has(.badge.open) { flex-wrap:wrap; }
 	.badge.open { flex:1 0 100%; order:-1; }
 	.badge-label { display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:0 10px; border-radius:6px 0 0 6px; color:inherit; font:inherit; white-space:nowrap; text-align:left; }
 	.badge-label :global(svg) { flex:none; }
 	.badge.open .badge-label { flex:1; padding:6px 10px; white-space:normal; font-size:13px; font-weight:400; line-height:18px; }
-	.badge-divider { flex:none; align-self:center; width:1px; height:20px; background:var(--badge-divider); }
-	.badge-close { position:relative; flex:none; display:grid; place-items:center; width:30px; height:30px; border-radius:0 6px 6px 0; color:#fff; }
+	.badge-divider { flex:none; align-self:center; width:1px; height:20px; background:currentColor; opacity:.35; }
+	.badge-close { position:relative; flex:none; display:grid; place-items:center; width:30px; height:30px; border-radius:0 6px 6px 0; color:inherit; }
 	/* The close button looks 30px but takes a 44px touch. */
 	.badge-close::after { content:''; position:absolute; inset:-7px; }
 	.badge-close:active, .badge-label:active { background:rgb(0 0 0 / .14); }
