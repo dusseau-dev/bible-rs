@@ -203,7 +203,7 @@
 	</div>
 {/snippet}
 
-<div bind:this={folio} class="folio" class:immersive class:expanded role="dialog" aria-modal="false" aria-label="Go deeper passage study" tabindex="-1">
+<div bind:this={folio} class="folio" class:immersive class:expanded class:tiktok={immersive && expanded && filter === 'videos' && videos.length > 0} role="dialog" aria-modal="false" aria-label="Go deeper passage study" tabindex="-1">
 	<p class="sr-only" role="status">{announcement}</p>
 	<header class="folio-header">
 		{#if immersive}
@@ -292,7 +292,7 @@
 			{/if}
 		{/if}
 	</div>
-	{#if immersive}<footer class="category-dock">{@render categoryTabs()}</footer>{/if}
+	{#if immersive && !(expanded && filter === 'videos' && videos.length > 0)}<footer class="category-dock">{@render categoryTabs()}</footer>{/if}
 </div>
 
 <style>
@@ -393,6 +393,16 @@
 	.expanded .selected-passage h2 { color:var(--ink); font-size:14px; }
 	.expanded .content { width:100%; max-width:800px; align-self:center; }
 	.immersive.expanded .content.shorts { max-width:none; padding:0; overflow:hidden; }
+	/* Expanded Shorts go full screen and black, like TikTok: the header floats over the video with a
+	   top shade, and the category dock steps aside (Collapse brings it back). */
+	.folio.tiktok { background:#000; color:#fff; }
+	.tiktok .folio-header { position:absolute; inset:0 0 auto; z-index:5; align-items:center; padding:max(10px, env(safe-area-inset-top, 0px)) 8px 28px; border:0; background:linear-gradient(rgb(0 0 0 / .55), transparent); pointer-events:none; }
+	.tiktok .folio-header > * { pointer-events:auto; }
+	.tiktok .selected-passage { pointer-events:none; text-align:center; }
+	.tiktok .selected-passage h2 { color:#fff; font:600 15px/1.3 var(--font-ui); text-shadow:0 1px 3px rgb(0 0 0 / .5); }
+	.tiktok .icon-button { color:#fff; filter:drop-shadow(0 1px 3px rgb(0 0 0 / .5)); }
+	.tiktok .icon-button:active { background:rgb(255 255 255 / .15); }
+	.tiktok .content.shorts { height:100%; }
 	@media (prefers-reduced-motion:reduce) { .folio :global(button) { transition:none; } }
 	.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 	/* Placeholder cards share StudyCard's shape so arriving cards replace them without a jump. */

@@ -429,8 +429,10 @@ test('passage study surfaces follow the selected reader theme', async ({page}) =
 
 test('shorts posters load, open YouTube and keep failed previews usable', async ({page,context}) => {
 	test.setTimeout(60_000);
-	await page.route('https://i.ytimg.com/vi/jQm8ElP8Kj0/hqdefault.jpg', route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360"><rect width="480" height="360" fill="#34516b"/></svg>'}));
-	await page.route('https://i.ytimg.com/vi/WTL3mrkoeEI/hqdefault.jpg', route=>route.fulfill({status:404,body:''}));
+	// The sharpest poster is tried first: a Short's own vertical frame (oardefault).
+	await page.route('https://i.ytimg.com/vi/jQm8ElP8Kj0/oardefault.jpg', route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920"><rect width="1080" height="1920" fill="#34516b"/></svg>'}));
+	await page.route('https://i.ytimg.com/vi/WTL3mrkoeEI/**', route=>route.fulfill({status:404,body:''}));
+	await page.route(/youtube-nocookie\.com/, route=>route.fulfill({contentType:'text/html',body:'<body></body>'}));
 	await context.route('https://www.youtube.com/shorts/**',route=>route.fulfill({contentType:'text/html',body:'<title>YouTube destination</title>'}));
 	await page.route('**/api/study',route=>route.fulfill({json:{
 		reference:'John 3:16',passageText:'For God so loved the world.',contextText:'',sources:[],terms:[],claims:[],guide:[],papers:[],testimonials:[],
@@ -447,7 +449,7 @@ test('shorts posters load, open YouTube and keep failed previews usable', async 
 	await more(page); await press(page.getByRole('menuitem',{name:'Sermons',exact:true}));
 	const folio=page.getByRole('dialog',{name:'Go deeper passage study'});
 	const featured=folio.getByRole('article',{name:'1 of 2: Featured teaching'});
-	await expect.poll(()=>featured.locator('img').evaluate((el:HTMLImageElement)=>el.complete && el.naturalWidth===480)).toBe(true);
+	await expect.poll(()=>featured.locator('img').evaluate((el:HTMLImageElement)=>el.complete && el.naturalWidth===1080)).toBe(true);
 	await fits(featured.locator('.card'));
 	const box=(await featured.locator('.card').boundingBox())!;
 	expect(box.height/box.width).toBeCloseTo(16/9,1);
@@ -465,7 +467,8 @@ test('shorts posters load, open YouTube and keep failed previews usable', async 
 	await press(missing);
 	const fallback=folio.getByRole('article',{name:'2 of 2: Another teaching'});
 	await expect(fallback).toBeInViewport({ratio:0.9});
-	await expect(fallback).toContainText('Teaching channel · 2:00');
+	await expect(fallback.locator('.caption')).toContainText('Teaching channel');
+	await expect(fallback.locator('.caption')).toContainText('YouTube Shorts · 2:00');
 	await expect(fallback.getByRole('link',{name:'Open on YouTube (opens in a new tab)',exact:true})).toHaveAttribute('href','https://www.youtube.com/shorts/WTL3mrkoeEI');
 });
 

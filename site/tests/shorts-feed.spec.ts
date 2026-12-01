@@ -66,13 +66,24 @@ test('plays shorts in a vertical feed and opens it from the All shelf', async ({
 	const box = await slides.nth(1).locator('.card').boundingBox();
 	expect(box!.height / box!.width).toBeCloseTo(16 / 9, 1);
 	await expect(slides.nth(1).getByRole('link', { name: 'Open on TikTok (opens in a new tab)' })).toHaveAttribute('href', videos[1].url);
-	await expect(feed.locator('iframe')).toHaveCount(0);
-
-	await slides.nth(1).getByRole('button', { name: /^Play / }).click();
-	await expect(slides.nth(1).locator('iframe')).toHaveAttribute('src', 'https://www.tiktok.com/player/v1/7312345678901234567?autoplay=1&rel=0');
+	// The clip on screen plays by itself, and only that clip has a player.
+	await expect(feed.locator('iframe')).toHaveCount(1);
+	await expect(slides.nth(1).locator('iframe')).toHaveAttribute('src', 'https://www.tiktok.com/player/v1/7312345678901234567?autoplay=1&loop=1&rel=0');
 	await feed.focus();
 	await page.keyboard.press('ArrowDown');
 	await expect(slides.nth(2)).toBeInViewport({ ratio: 0.9 });
-	await expect(feed.locator('iframe')).toHaveCount(0);
+	await expect(feed.locator('iframe')).toHaveCount(1);
+	await expect(slides.nth(2).locator('iframe')).toHaveAttribute('src', 'https://www.instagram.com/reel/C1a2b3c4d5/embed/');
+	await page.keyboard.press('ArrowUp');
+	await page.keyboard.press('ArrowUp');
+	await expect(slides.nth(0)).toBeInViewport({ ratio: 0.9 });
+	// YouTube starts muted (phones only autoplay muted), without its own controls, looping.
+	await expect(slides.nth(0).locator('iframe')).toHaveAttribute('src', /^https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk\?autoplay=1&mute=1&playsinline=1&controls=0&rel=0&loop=1&playlist=abcdefghijk&enablejsapi=1$/);
+	const pause = slides.nth(0).getByRole('button', { name: 'Pause John 3:16 in sixty seconds' });
+	await pause.click();
+	await expect(slides.nth(0).getByRole('button', { name: 'Play John 3:16 in sixty seconds' })).toHaveAttribute('aria-pressed', 'true');
+	const soundButton = slides.nth(0).getByRole('button', { name: 'Turn sound on' });
+	await soundButton.click();
+	await expect(slides.nth(0).getByRole('button', { name: 'Turn sound off' })).toHaveAttribute('aria-pressed', 'true');
 	expect(errors).toEqual([]);
 });
