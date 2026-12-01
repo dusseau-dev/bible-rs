@@ -310,12 +310,21 @@
 	.selected-passage blockquote { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; margin:0 0 10px; font:19px/1.5 var(--font-reading); }
 	.selected-passage h2 { margin:0; color:var(--ink-2); font:12px/1.6 var(--font-ui); }
 	.immersive .content { padding:0 24px 20px; }
-	.category-dock { flex:none; padding:6px 12px max(8px,env(safe-area-inset-bottom,0px)); background:var(--surface); box-shadow:0 -1px var(--separator); }
-	.category-dock .chips { position:static; flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; gap:4px; border:0; padding:0; }
-	.category-dock .chips button { flex:none; min-height:48px; min-width:44px; padding:0 9px; border:0; border-radius:10px; font-size:12px; gap:6px; }
-	.category-dock .chips button.none:not(.active) { color:var(--ink-2); }
-	.category-dock .count { display:grid; place-items:center; min-width:19px; height:19px; border-radius:999px; padding:0 4px; background:var(--fill); color:var(--ink-2); font-size:12px; opacity:1; }
-	.category-dock .active .count { background:color-mix(in srgb,currentColor 10%,transparent); color:inherit; }
+	/* A scrolling row of compact pills: soft fill, a tinted active pill, edges that fade into the overflow. */
+	.category-dock { flex:none; padding:6px 0 max(6px,env(safe-area-inset-bottom,0px)); background:var(--surface); box-shadow:0 -1px var(--separator); }
+	.category-dock .chips { position:static; flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; gap:6px; border:0; padding:4px 16px; scroll-padding-inline:16px; scroll-snap-type:x proximity; mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 28px),transparent); }
+	.category-dock .chips::-webkit-scrollbar { display:none; }
+	.category-dock .chips button { position:relative; flex:none; display:inline-flex; align-items:center; gap:6px; min-width:0; min-height:36px; height:36px; padding:0 14px; border:0; border-radius:999px; background:var(--fill); color:var(--ink-2); font-size:13px; font-weight:500; scroll-snap-align:start; transition:scale 120ms cubic-bezier(.2,0,0,1), background-color 150ms ease, color 150ms ease; }
+	/* The pill is 36px; the touch target stays 44px. */
+	.category-dock .chips button::after { content:''; position:absolute; inset:-4px 0; }
+	.category-dock .chips button:active { scale:.96; }
+	.category-dock .chips button.active { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+	.category-dock .chips button.none:not(.active) { color:var(--ink-3); }
+	.category-dock .count { padding:0; background:none; color:inherit; font-size:12px; font-weight:500; opacity:.6; }
+	.category-dock .active .count { opacity:.8; }
+	.category-dock .pending { width:5px; height:5px; margin:0 1px; background:currentColor; opacity:.45; }
+	@media (hover:hover) and (pointer:fine) { .category-dock .chips button:hover:not(.active) { background:var(--fill-strong); } }
+	@media (prefers-reduced-motion:reduce) { .category-dock .chips button:active { scale:1; } }
 	.folio.immersive.expanded { inset:0; width:100%; height:100dvh; max-height:none; border:0; border-radius:0; transform:none; }
 	.expanded .folio-header { padding-top:max(12px,env(safe-area-inset-top,0px)); align-items:center; }
 	.expanded .selected-passage h2 { color:var(--ink); font-size:14px; }
