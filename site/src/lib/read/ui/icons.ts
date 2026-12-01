@@ -168,6 +168,8 @@ export const ICONS = {
 	info: { body: circle(10, 10, 7.25) + path('M10 9.25V13.75') + circle(10, 6.45, 0.9, true) },
 	ellipsis: { body: circle(5, 10, 1.4, true) + circle(10, 10, 1.4, true) + circle(15, 10, 1.4, true) },
 	video: { body: rect(2.75, 4.25, 14.5, 11.5, 2.5) + path('M8.5 7.6V12.4L12.6 10Z') },
+	volume: { body: path('M3.25 7.75H6.25L10.25 4.25V15.75L6.25 12.25H3.25Z') + path('M13.25 7.5A3.5 3.5 0 0 1 13.25 12.5M15.5 5.25A6.5 6.5 0 0 1 15.5 14.75') },
+	'volume-off': { body: path('M3.25 7.75H6.25L10.25 4.25V15.75L6.25 12.25H3.25Z') + path('M13 7.75 17 11.75M17 7.75 13 11.75') },
 	/** An object modelled in 3D (the glyph after a verse that describes one). */
 	cube: { body: path('M10 2.75 16.25 6.25V13.75L10 17.25 3.75 13.75V6.25Z') + path('M3.75 6.25 10 9.75 16.25 6.25M10 9.75V17.25') }
 } satisfies Record<string, IconDef>;
