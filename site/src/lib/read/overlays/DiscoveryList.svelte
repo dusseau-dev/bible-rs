@@ -9,7 +9,7 @@
  import StudyCard from './StudyCard.svelte';
  import type { StudyReactions } from '../study-reactions.svelte';
  import { studyItemKey, studyPresentation } from '../study-presentation';
- let { bundle, passage, sources, filter = 'all', onrefresh, cards = false, reactions }: { bundle: DiscoveryBundle; passage: StudyPassage; sources: StudySource[]; filter?: Category | 'all'; onrefresh?: () => void; cards?: boolean; reactions?: StudyReactions } = $props();
+ let { bundle, passage, sources, filter = 'all', onrefresh, cards = false, reactions, arrived }: { bundle: DiscoveryBundle; passage: StudyPassage; sources: StudySource[]; filter?: Category | 'all'; onrefresh?: () => void; cards?: boolean; reactions?: StudyReactions; /** Discoveries that just arrived, with their place in the arrival stagger. */ arrived?: Map<string, number> } = $props();
  type Entry = { loading: boolean; result?: LessonResponse; scroll: number };
  let entries = $state<Record<string, Entry>>({}), expanded = $state<string | null>(null);
  let root: HTMLElement;
@@ -91,12 +91,14 @@
    {@const presentation = studyPresentation(discovery.category, `${discovery.title.text} ${text}`)}
    {@const source = sources.find(source => discovery.title.sourceIds.includes(source.id))}
    {@const scopes = [discovery.title, ...discovery.explanation, discovery.payoff].flatMap(unit => unit.sourceIds).map(id => sources.find(source => source.id === id)?.scope ?? 'related')}
+   <div data-card class:arrive={arrived?.has(discovery.id)} style:--i={arrived?.get(discovery.id)}>
    <StudyCard title={discovery.title.text} label={presentation.label} icon={presentation.icon} scope={!scopes.length || scopes.includes('related') ? 'related' : scopes.includes('context') ? 'context' : 'direct'} {reactions} itemKey={studyItemKey(discovery.category, discovery.title.text, text, source?.url)} shareText={text} {reference} url={source?.url}>
     {#snippet heading()}<CitedUnit unit={discovery.title} {sources} />{/snippet}
     {@render details(discovery)}
    </StudyCard>
+   </div>
   {:else}
-   <article><p class="category">{discovery.category}</p><h3><CitedUnit unit={discovery.title} {sources} /></h3>{@render details(discovery)}</article>
+   <article data-card class:arrive={arrived?.has(discovery.id)} style:--i={arrived?.get(discovery.id)}><p class="category">{discovery.category}</p><h3><CitedUnit unit={discovery.title} {sources} /></h3>{@render details(discovery)}</article>
   {/if}
  {/each}
 </div>

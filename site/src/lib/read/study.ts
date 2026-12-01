@@ -123,7 +123,19 @@ export interface StudyResult {
 	testimonials: StudyTestimonial[];
 	answer: { text: string; sourceIds: string[] } | null;
 	message?: string;
+	/** When the shared study was researched (ms since epoch); open mode only. */
+	cachedAt?: number;
+	/** After this time an open study is refreshed in the background (ms since epoch). */
+	refreshAfter?: number;
 }
+
+/** The parts of an open study that arrive separately while it streams. */
+export type StudyGroup = 'discoveries' | 'testimonials' | 'papers' | 'videos';
+export const STUDY_GROUPS: StudyGroup[] = ['discoveries', 'testimonials', 'papers', 'videos'];
+export type StudyStreamEvent =
+	| { type: 'progress'; result: StudyResult; pending: StudyGroup[] }
+	| { type: 'done'; result: StudyResult }
+	| { type: 'error'; error: string };
 
 export type DiscoveryKind = 'sources' | 'testimonials' | 'papers' | 'videos';
 export type DiscoveryStatus = 'complete' | 'disabled' | 'rate_limited' | 'failed' | 'partial';
@@ -137,4 +149,8 @@ export interface StudyRequest {
 	aiKey?: string;
 	/** Kept for clients using the original request shape. */
 	openaiKey?: string;
+	/** Open mode: answer as newline-delimited JSON events while the study runs. */
+	stream?: boolean;
+	/** Open mode: rerun a stored study that is due for refresh. */
+	refresh?: boolean;
 }

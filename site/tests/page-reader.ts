@@ -1,4 +1,10 @@
-import type { BrowserContext } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
+
+/** Studies kept on the device (src/lib/read/study-cache.ts) must not carry over between tests. */
+export const clearKeptStudies = (page: Page) => page.evaluate(() => new Promise<void>(resolve => {
+	const request = indexedDB.deleteDatabase('bible-study');
+	request.onsuccess = request.onerror = request.onblocked = () => resolve();
+}));
 
 /** The reader's settings (src/lib/read/settings.ts SETTINGS_KEY; that module would bring the core along). */
 const SETTINGS_KEY = 'bible.read.settings';

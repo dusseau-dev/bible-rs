@@ -1,9 +1,16 @@
+<script module lang="ts">
+	/** Where the reader left each study during this visit: its category and scroll per category. */
+	const places = new Map<string, { filter: string; scroll: Map<string, number> }>();
+</script>
+
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { getApp } from '../app.svelte';
 	import { categories, itemsFrom, studyCounts, type Category } from '../study-items';
 	import { discoveryNotices, emptyCategory } from '../discovery-status';
-	import type { StudyResult } from '../study';
+	import { STUDY_GROUPS, type DiscoveryKind, type StudyGroup, type StudyResult } from '../study';
+	import { needsRefresh, studyCache, studyKey } from '../study-cache';
+	import { requestStudy } from '../study-stream';
 	import { Icon } from '../ui';
 	import DiscoveryList from './DiscoveryList.svelte';
 	import ShortsFeed from './ShortsFeed.svelte';
@@ -23,13 +30,39 @@
 	let categoryBar: HTMLDivElement;
 	let content: HTMLDivElement;
 	let expanded = $state(false);
-	const scrollPositions = new Map<Category | 'all', number>();
+	const place = () => {
+		const key = studyKey(passage);
+		if (!places.has(key)) places.set(key, { filter: 'all', scroll: new Map() });
+		return places.get(key)!;
+	};
 	let result = $state<StudyResult | null>(null);
 	let loading = $state(false);
 	let error = $state('');
-	let filter = $state<Category | 'all'>(app.studyCategory);
+	// "Study" (all) returns to the category left this visit; a named category opens itself.
+	let filter = $state<Category | 'all'>(untrack(() => app.studyCategory === 'all'
+		? (places.get(studyKey(app.studyPassage!))?.filter as Category | 'all' | undefined) ?? 'all'
+		: app.studyCategory));
+	/** Groups still on their way while the study streams. */
+	let pending = $state<StudyGroup[]>([]);
+	/** Cards that arrived during this load, with their place in the arrival stagger. */
+	let arrivals = $state(new Map<string, number>());
+	let announcement = $state('');
 	let controller: AbortController | null = null;
 	const close = () => { controller?.abort(); app.studyPassage = null; };
+
+	const GROUPS_FOR: Record<Category | 'all', StudyGroup[]> = {
+		all: STUDY_GROUPS, history: ['discoveries'], related: ['discoveries'], reflection: ['discoveries'],
+		academic: ['discoveries', 'papers'], testimonials: ['testimonials'], videos: ['videos']
+	};
+	const KIND_GROUP: Record<DiscoveryKind, StudyGroup> = { sources: 'discoveries', testimonials: 'testimonials', papers: 'papers', videos: 'videos' };
+	const isPending = (c: Category | 'all') => (loading && !result) || GROUPS_FOR[c].some(g => pending.includes(g));
+	/** Placeholder cards for what the active category is still waiting on. */
+	const placeholders = $derived(!result ? (loading ? 3 : 0) : Math.min(4, GROUPS_FOR[filter].filter(g => pending.includes(g)).length * 2));
+	/** Search notices only for groups that have finished; a pending search has not failed. */
+	const settled = $derived(result ? { ...result, discovery: result.discovery && Object.fromEntries(Object.entries(result.discovery).filter(([kind]) => !pending.includes(KIND_GROUP[kind as DiscoveryKind]))) as StudyResult['discovery'] } : null);
+	type ShownItem = ReturnType<typeof itemsFrom>[number];
+	const itemKey = (item: ShownItem) => studyItemKey(item.category, item.title || item.links[0]?.title || item.kind, item.text, item.links[0]?.url);
+	const keysOf = (r: StudyResult) => [...itemsFrom(r).filter(i => !i.video).map(itemKey), ...(r.discoveries?.items.map(d => d.id) ?? [])];
 
 	const items = $derived(result ? itemsFrom(result) : []);
 	/** Shorts get their own feed and shelf, so the text list never carries them. */
@@ -40,35 +73,77 @@
 	let contentHeight = $state(0);
 	let chipsHeight = $state(0);
 	const show = (next: Category | 'all', at = 0) => {
-		if (immersive && content) scrollPositions.set(filter, content.scrollTop);
-		startAt = at; filter = next;
-		if (immersive) void tick().then(() => { if (content) content.scrollTop = scrollPositions.get(next) ?? 0; });
+		if (immersive && content) place().scroll.set(filter, content.scrollTop);
+		startAt = at; filter = next; place().filter = next; arrivals = new Map();
+		if (immersive) void tick().then(() => { if (content) content.scrollTop = place().scroll.get(next) ?? 0; });
 	};
 	const credits = $derived([...new Set(items.flatMap(item => item.attribution?.split('; ') ?? []))]);
 	const counts = $derived(result ? studyCounts(result) : null);
 	const count = (c: Category) => counts?.categories[c] ?? 0;
 	const labelOf = (c: Category) => categories.find((x) => x.id === c)!.label;
 
-	async function load() {
+	/** The first card still on screen, so arriving cards can't move what is being read. */
+	function anchorCard() {
+		if (!content || content.scrollTop <= 8) return null;
+		const top = content.getBoundingClientRect().top;
+		const card = [...content.querySelectorAll<HTMLElement>('[data-card]')].find(el => el.getBoundingClientRect().bottom > top + 1);
+		return card ? { card, top: card.getBoundingClientRect().top } : null;
+	}
+	let applying = Promise.resolve();
+	/** Applies updates in order. `animate` lets new cards rise in; a stored study just appears. */
+	const apply = (next: StudyResult, nextPending: StudyGroup[], animate: boolean) => applying = applying.then(async () => {
+		const before = new Set(result ? keysOf(result) : []);
+		const anchor = anchorCard();
+		if (animate) {
+			const fresh = keysOf(next).filter(key => !before.has(key));
+			if (fresh.length) arrivals = new Map([...arrivals, ...fresh.map((key, i) => [key, Math.min(i, 8)] as const)]);
+		}
+		result = next; pending = nextPending;
+		await tick();
+		if (anchor?.card.isConnected && content) content.scrollTop += anchor.card.getBoundingClientRect().top - anchor.top;
+	});
+
+	async function load(force = false) {
 		controller?.abort();
 		const current = new AbortController();
 		controller = current;
-		loading = true; error = ''; result = null;
+		const key = studyKey(passage);
+		error = ''; arrivals = new Map(); announcement = '';
+		const kept = force ? null : await studyCache.kept(key);
+		if (controller !== current) return;
+		if (kept) {
+			result = kept; pending = []; loading = false; announcement = 'Study complete';
+			await tick();
+			if (content) content.scrollTop = place().scroll.get(filter) ?? 0;
+			if (needsRefresh(kept)) void refresh(current, key);
+			return;
+		}
+		loading = true; result = null; pending = [...STUDY_GROUPS];
 		try {
-			const response = await fetch('/api/study', {
-				method: 'POST', headers: { 'content-type': 'application/json' }, cache: 'no-store', signal: current.signal,
-				body: JSON.stringify({ passage, mode: 'open', style: 'standard' })
+			const finished = await requestStudy({ passage, mode: 'open', style: 'standard' }, current.signal, (event) => {
+				if (controller !== current || event.type !== 'progress') return;
+				void apply(event.result, event.pending, true);
+				if (!announcement) announcement = 'Study ready, more loading';
 			});
-			const data = await response.json();
-			if (!response.ok) throw new Error(data.error || 'The study could not load');
 			if (controller !== current) return;
-			result = data as StudyResult;
+			await apply(finished, [], true);
+			announcement = 'Study complete';
+			void studyCache.keep(key, finished);
 		} catch (cause) {
-			if (!current.signal.aborted) error = cause instanceof Error ? cause.message : 'The study could not load';
+			if (!current.signal.aborted) { error = cause instanceof Error ? cause.message : 'The study could not load'; pending = []; }
 		} finally { if (controller === current) loading = false; }
 	}
 
-	$effect(() => { if (passage) void load(); });
+	/** A kept study past its refresh time stays on screen while newer research is fetched. */
+	async function refresh(current: AbortController, key: string) {
+		try {
+			const finished = await requestStudy({ passage, mode: 'open', style: 'standard', refresh: true }, current.signal, () => {});
+			void studyCache.keep(key, finished);
+			if (controller === current) await apply(finished, [], true);
+		} catch { /* The kept study stays. */ }
+	}
+
+	$effect(() => { if (passage) untrack(() => void load()); });
 	// A category can open from the verse directly. Keep it visible when tabs scroll on mobile.
 	$effect(() => {
 		void filter; void result;
@@ -92,11 +167,12 @@
 {#snippet categoryTabs()}
 	<div class="chips" role="group" aria-label="Show category" bind:this={categoryBar} bind:clientHeight={chipsHeight}>
 		<button type="button" class:active={filter === 'all'} aria-pressed={filter === 'all'} onclick={() => show('all')}>All{#if result}<span class="count">{#if immersive}{(counts?.discoveries ?? 0) + (counts?.resources ?? 0)}{:else if result.discoveries}{counts?.discoveries} discoveries · {counts?.resources} resources{:else}{items.length}{/if}</span>{/if}</button>
-		{#each categories as c}<button type="button" class:active={filter === c.id} class:none={result && !count(c.id)} aria-pressed={filter === c.id} onclick={() => show(c.id)}>{immersive && c.id === 'videos' ? 'Shorts' : immersive && c.id === 'testimonials' ? 'Testimonies' : c.label}{#if result}<span class="count">{count(c.id)}</span>{/if}</button>{/each}
+		{#each categories as c}<button type="button" class:active={filter === c.id} class:none={result && !count(c.id) && !isPending(c.id)} aria-pressed={filter === c.id} onclick={() => show(c.id)}>{immersive && c.id === 'videos' ? 'Shorts' : immersive && c.id === 'testimonials' ? 'Testimonies' : c.label}{#if isPending(c.id)}<span class="pending" role="img" aria-label="loading"></span>{:else if result}<span class="count">{count(c.id)}</span>{/if}</button>{/each}
 	</div>
 {/snippet}
 
 <div bind:this={folio} class="folio" class:immersive class:expanded role="dialog" aria-modal="false" aria-label="Go deeper passage study" tabindex="-1">
+	<p class="sr-only" role="status">{announcement}</p>
 	<header class="folio-header">
 		{#if immersive}
 			<button type="button" class="icon-button" aria-label="Back to reading" onclick={close}><Icon name="chevron-left" size={20} /></button>
@@ -107,7 +183,7 @@
 			<button type="button" class="icon-button" aria-label="Close study" onclick={close}><Icon name="close" size={18} /></button>
 		{/if}
 	</header>
-	<div class="content" class:shorts={immersive && expanded && filter === 'videos'} bind:this={content} bind:clientHeight={contentHeight} style:--sticky-top="{immersive ? 0 : chipsHeight}px" style:--feed-max="{Math.max(immersive ? 160 : 320, contentHeight - (immersive ? 0 : chipsHeight) - 28)}px">
+	<div class="content" class:shorts={immersive && expanded && filter === 'videos'} bind:this={content} bind:clientHeight={contentHeight} onscroll={() => { if (immersive) place().scroll.set(filter, content.scrollTop); }} style:--sticky-top="{immersive ? 0 : chipsHeight}px" style:--feed-max="{Math.max(immersive ? 160 : 320, contentHeight - (immersive ? 0 : chipsHeight) - 28)}px">
 		{#if !immersive}
 		<div class="passage-intro">
 			<blockquote class="selection-quote">{selectedQuote ?? result?.passageText ?? 'Reading the selected passage…'}</blockquote>
@@ -115,13 +191,12 @@
 		</div>
 		{@render categoryTabs()}
 		{/if}
-		{#if error}<p class="alert" role="alert">{error} <button type="button" onclick={() => load()}>Retry</button></p>{/if}
-		{#if loading}<p class="loading" role="status">Reading the sources…</p>{/if}
-		{#if result}
-			{#each discoveryNotices(result, filter) as notice}<p class="notice" role="status">{notice}</p>{/each}
+		{#if error}<p class="alert" role="alert">{error} <button type="button" onclick={() => load(true)}>Retry</button></p>{/if}
+		{#if result && settled}
+			{#each discoveryNotices(settled, filter) as notice}<p class="notice" role="status">{notice}</p>{/each}
 			{#if result.message}<p class="notice">{result.message}</p>{/if}
 			{#if result.discoveries}
-				<DiscoveryList bundle={result.discoveries} {passage} sources={result.sources} {filter} onrefresh={load} cards={immersive} reactions={app.researchReactions} />
+				<DiscoveryList bundle={result.discoveries} {passage} sources={result.sources} {filter} onrefresh={() => load(true)} cards={immersive} reactions={app.researchReactions} arrived={arrivals} />
 				{#if !immersive}<p class="research-status">Research: scholarship {result.discoveries.research.scholarship.replaceAll('_', ' ')} · questions {result.discoveries.research.questions.replaceAll('_', ' ')} · news {result.discoveries.research.news.replaceAll('_', ' ')}</p>{/if}
 			{/if}
 			{#snippet resources()}
@@ -129,8 +204,9 @@
 				{#key startAt}<ShortsFeed {videos} start={startAt} immersive={immersive && expanded} reactions={immersive ? app.researchReactions : undefined} {reference} />{/key}
 			{:else if shown.length || (filter === 'all' && videos.length)}
 				<ol class="items" class:cards={immersive}>
-					{#each shown as item}
-						<li>
+					{#each shown as item (itemKey(item))}
+						{@const key = itemKey(item)}
+						<li data-card class:arrive={arrivals.has(key)} style:--i={arrivals.get(key)}>
 							{#if immersive}
 								{@const title = item.title || item.links[0]?.title || item.kind}
 								{@const presentation = studyPresentation(item.category, `${title} ${item.text}`)}
@@ -150,12 +226,19 @@
 					{/each}
 				</ol>
 				{#if filter === 'all' && videos.length}<ShortsShelf {videos} onopen={(i) => show('videos', i)} />{/if}
-			{:else}<p class="loading">{emptyCategory(result!, filter)}</p>{/if}
+			{:else if !placeholders}<p class="loading">{emptyCategory(result!, filter)}</p>{/if}
 			{/snippet}
 			{#if result.discoveries?.items.length && filter !== 'videos' && filter !== 'testimonials' && (shown.length || (filter === 'all' && videos.length))}
 				<details class="further"><summary>Further reading ({filter === 'all' ? counts?.resources : shown.length} resources)</summary>{@render resources()}</details>
 			{:else if !result.discoveries?.items.length || filter === 'videos' || filter === 'testimonials'}{@render resources()}{/if}
 
+		{/if}
+		{#if placeholders}
+			<div class="placeholders" class:cards={immersive} aria-hidden="true">
+				{#each { length: placeholders }, i (i)}<div class="placeholder"><span class="bar label-bar"></span><span class="bar title-bar"></span><span class="bar title-bar short"></span><span class="bar line"></span><span class="bar line" style:width="92%"></span><span class="bar line" style:width="60%"></span></div>{/each}
+			</div>
+		{/if}
+		{#if result}
 			{#if credits.length}
 				<details class="credits">
 					<summary onkeydown={(event) => { if (event.key === ' ') event.stopPropagation(); }}>Source credits</summary>
@@ -239,4 +322,22 @@
 	.expanded .content { width:100%; max-width:800px; align-self:center; }
 	.immersive.expanded .content.shorts { max-width:none; padding:0; overflow:hidden; }
 	@media (prefers-reduced-motion:reduce) { .folio :global(button) { transition:none; } }
+	.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+	/* Placeholder cards share StudyCard's shape so arriving cards replace them without a jump. */
+	.placeholders { padding-top:12px; }
+	.placeholder { display:flex; flex-direction:column; gap:9px; padding:16px; margin:0 0 12px; border:1px solid var(--separator); border-radius:14px; background:var(--surface); animation:study-pulse 1.6s ease-in-out infinite alternate; }
+	.placeholders:not(.cards) .placeholder { border-width:0 0 1px; border-radius:0; padding:18px 0; margin:0; }
+	.bar { display:block; height:10px; border-radius:5px; background:var(--fill); }
+	.label-bar { width:80px; height:12px; margin-bottom:4px; }
+	.title-bar { width:70%; height:16px; }
+	.title-bar.short { width:45%; margin-bottom:4px; }
+	.line { width:100%; }
+	.pending { width:6px; height:6px; margin:0 6px; border-radius:50%; background:var(--ink-3); }
+	.count { animation:study-count-in 150ms cubic-bezier(.2,0,0,1); }
+	.items .arrive, .folio :global(.discoveries .arrive) { animation:study-arrive 200ms cubic-bezier(.2,0,0,1) both; animation-delay:calc(var(--i, 0) * 40ms); }
+	@keyframes -global-study-pulse { from { opacity:.5; } to { opacity:1; } }
+	@keyframes -global-study-count-in { from { opacity:0; } }
+	@keyframes -global-study-arrive { from { opacity:0; translate:0 8px; } }
+	@media (prefers-reduced-motion:reduce) { .placeholder, .count, .items .arrive, .folio :global(.discoveries .arrive) { animation:none; } }
+	:global(html[data-reduce-motion]) .placeholder, :global(html[data-reduce-motion]) .count, :global(html[data-reduce-motion]) .items .arrive, :global(html[data-reduce-motion] .folio .discoveries .arrive) { animation:none; }
 </style>
