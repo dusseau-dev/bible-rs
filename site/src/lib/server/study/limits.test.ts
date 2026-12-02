@@ -5,7 +5,7 @@ vi.mock('@upstash/ratelimit', () => ({ Ratelimit: class {
 	static slidingWindow() {} static fixedWindow() {}
 	limit = mock.limit;
 } }));
-import { allowLessonStatus, allowAi, allowDiscovery, allowJevCheck, allowLensSearch, allowPaperSearch, allowStudy, allowVideoRefresh, allowVideoSearch } from './limits';
+import { allowLessonStatus, allowAi, allowDiscovery, allowJevCheck, allowJevStudy, allowLensSearch, allowPaperSearch, allowStudy, allowVideoRefresh, allowVideoSearch } from './limits';
 beforeEach(() => vi.clearAllMocks());
 it('treats Upstash fail-open timeout responses as unavailable', async () => {
 	mock.limit.mockResolvedValue({ success: true, reason: 'timeout' });
@@ -42,11 +42,24 @@ it('charges Jev route checks to a daily budget: allowed, spent, timed out or err
 	mock.limit.mockRejectedValueOnce(new Error('redis down'));
 	expect(await allowJevCheck()).toBe('failed');
 });
-it('disables lens searches and Jev route checks without Redis, so neither runs unmetered [D6, final2]', async () => {
+// Value: protects=study Jev checks never run unmetered; fails_when=allowJevStudy treats a spent, timed out or erroring
+// budget as allowed; why_new=final5 review found study Jev calls uncapped; seam=none; no_claim=real Upstash
+it('charges study Jev checks to a daily budget: allowed, spent, timed out or erroring [final5]', async () => {
+	mock.limit.mockResolvedValueOnce({ success: true });
+	expect(await allowJevStudy()).toBe('allowed');
+	mock.limit.mockResolvedValueOnce({ success: false });
+	expect(await allowJevStudy()).toBe('rate_limited');
+	mock.limit.mockResolvedValueOnce({ success: true, reason: 'timeout' });
+	expect(await allowJevStudy()).toBe('failed');
+	mock.limit.mockRejectedValueOnce(new Error('redis down'));
+	expect(await allowJevStudy()).toBe('failed');
+});
+it('disables lens searches and Jev checks without Redis, so none runs unmetered [D6, final2, final5]', async () => {
 	vi.resetModules();
 	vi.doMock('#lib/redis.js', () => ({ redis: undefined }));
-	const { allowLensSearch: unmetered, allowJevCheck: unmeteredJev } = await import('./limits');
+	const { allowLensSearch: unmetered, allowJevCheck: unmeteredJev, allowJevStudy: unmeteredStudy } = await import('./limits');
 	expect(await unmetered()).toBe('disabled');
 	expect(await unmeteredJev()).toBe('disabled');
+	expect(await unmeteredStudy()).toBe('disabled');
 	vi.doUnmock('#lib/redis.js');
 });

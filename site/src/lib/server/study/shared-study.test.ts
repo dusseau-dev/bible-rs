@@ -18,18 +18,19 @@ const store = vi.hoisted(() => {
 });
 vi.mock('#lib/redis.js', () => ({ get redis() { return store.redis; } }));
 vi.mock('$app/env/private', () => ({ CHEAPERINFERENCE_API_KEY: 'fixture-server-key', OPENAI_API_KEY: '' }));
-vi.mock('./limits.js', () => ({ allowStudy: vi.fn(async () => 'allowed'), allowDiscovery: vi.fn(async () => 'disabled'), allowVideoRefresh: vi.fn(async () => false) }));
+vi.mock('./limits.js', () => ({ allowStudy: vi.fn(async () => 'allowed'), allowDiscovery: vi.fn(async () => 'disabled'), allowVideoRefresh: vi.fn(async () => false), allowPaperSearch: vi.fn(async () => 'disabled'), allowJevStudy: vi.fn(async () => 'allowed') }));
+vi.mock('./academic.js', async (actual) => ({ ...await actual<typeof import('./academic.js')>(), passagePapers: vi.fn(async () => ({ items: [], status: 'disabled' })) }));
 vi.mock('./research-packet.js', async (actual) => ({ ...await actual<typeof import('./research-packet.js')>(), collectResearch: vi.fn(), boundPacket: (packet: unknown) => packet }));
 vi.mock('./discoveries.js', () => ({ selectDiscoveries: vi.fn() }));
 vi.mock('./lens-research.js', async (actual) => ({ ...await actual<typeof import('./lens-research.js')>(), researchLenses: vi.fn(async () => ({ discoveries: [], documents: [], historyChecked: true, failed: false })), rankDiscoveries: (items: unknown) => items }));
-vi.mock('./history-check.js', () => ({ checkHistory: vi.fn(async () => true), hideUnchecked: vi.fn() }));
+vi.mock('./history-check.js', () => ({ checkHistory: vi.fn(async () => true), hideUnchecked: vi.fn(), dropHistory: vi.fn(() => false) }));
 vi.mock('./lesson-store.js', () => ({ savePacket: vi.fn(), PROMPT_VERSION: 'test' }));
 vi.mock('./answer.js', () => ({ generateStudy: vi.fn() }));
 import { collectResearch } from './research-packet.js';
 import { selectDiscoveries } from './discoveries.js';
 import { savePacket } from './lesson-store.js';
 import { generateStudy } from './answer.js';
-import { allowStudy } from './limits.js';
+import { allowPaperSearch, allowStudy } from './limits.js';
 import { checkHistory } from './history-check.js';
 import { researchLenses } from './lens-research.js';
 import { POST } from '../../../routes/api/study/+server';
@@ -202,6 +203,15 @@ it('checks History on the records research collected [story 9, D6]', async () =>
 	vi.mocked(checkHistory).mockImplementationOnce(async result => { checked = result.sources.map(source => source.id); return true; });
 	await send();
 	expect(checked).toContain('met:321775');
+});
+
+// Value: protects=shared cache completeness fails_when=a study missing papers because of a refused budget is cached as complete why_new=final5 review
+it('keeps a study for only an hour when the paper search budget refused it [final5]', async () => {
+	vi.stubEnv('OPENALEX_API_KEY', 'oa-key');
+	vi.mocked(allowPaperSearch).mockResolvedValueOnce('rate_limited');
+	await send();
+	expect(stored()?.ex).toBe(PARTIAL_SECONDS);
+	expect(stored()?.value.complete).toBe(false);
 });
 
 it('records the History status as failed when the Jev history check fails [story 9 AC-7]', async () => {

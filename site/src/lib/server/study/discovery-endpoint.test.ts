@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('$app/env/private', () => ({ CHEAPERINFERENCE_API_KEY: 'fixture-server-key', OPENAI_API_KEY: '' }));
 vi.mock('#lib/redis.js', () => ({ redis: null }));
-vi.mock('./limits.js', () => ({ allowStudy: vi.fn(async () => 'allowed'), allowDiscovery: vi.fn(async () => 'disabled'), allowVideoRefresh: vi.fn(async () => false), allowPaperSearch: vi.fn(async () => 'disabled') }));
+vi.mock('./limits.js', () => ({ allowStudy: vi.fn(async () => 'allowed'), allowDiscovery: vi.fn(async () => 'disabled'), allowVideoRefresh: vi.fn(async () => false), allowPaperSearch: vi.fn(async () => 'disabled'), allowJevStudy: vi.fn(async () => 'allowed') }));
 vi.mock('./research-packet.js', async (actual) => ({ ...await actual<typeof import('./research-packet.js')>(), collectResearch: vi.fn(), boundPacket: vi.fn((packet: unknown) => packet) }));
 vi.mock('./discoveries.js', () => ({ selectDiscoveries: vi.fn() }));
 vi.mock('./lens-research.js', async (actual) => ({ ...await actual<typeof import('./lens-research.js')>(), researchLenses: vi.fn(async () => ({ discoveries: [], documents: [], historyChecked: true, failed: false })), rankDiscoveries: (items: unknown) => items }));
-vi.mock('./history-check.js', () => ({ checkHistory: vi.fn(async () => true), hideUnchecked: vi.fn() }));
+vi.mock('./history-check.js', () => ({ checkHistory: vi.fn(async () => true), hideUnchecked: vi.fn(), dropHistory: vi.fn(() => false) }));
+vi.mock('./academic.js', async (actual) => ({ ...await actual<typeof import('./academic.js')>(), passagePapers: vi.fn(async () => ({ items: [], status: 'disabled' })) }));
 vi.mock('./lesson-store.js', () => ({ savePacket: vi.fn(), PROMPT_VERSION: 'test' }));
 vi.mock('./answer.js', () => ({ generateStudy: vi.fn() }));
 import { boundPacket, collectResearch } from './research-packet.js';
@@ -13,7 +14,9 @@ import { selectDiscoveries } from './discoveries.js';
 import { savePacket } from './lesson-store.js';
 import { generateStudy } from './answer.js';
 import { LENS_LIMITS, researchLenses } from './lens-research.js';
-import { allowPaperSearch } from './limits.js';
+import { allowJevStudy, allowPaperSearch } from './limits.js';
+import { checkHistory } from './history-check.js';
+import { passagePapers } from './academic.js';
 import { POST } from '../../../routes/api/study/+server';
 import { fixturePacket, fixtureDiscovery } from './discovery-fixtures';
 const send = (mode: string, extra: Record<string, unknown> = {}) => {
@@ -78,6 +81,28 @@ it('keeps the passage scripture in the bounded packet even when no discovery cit
  await send('open');
  const keep = vi.mocked(boundPacket).mock.calls[0][1];
  expect(keep?.has('s1')).toBe(true);
+});
+const scholarly = () => ({ ...fixturePacket(), research: { ...fixturePacket().research, scholarship: 'complete' as const } });
+// Value: protects=Jev daily budget gate fails_when=a denied budget still runs lens research or reports History as checked why_new=final5 review
+it('skips lens research and hides History when the Jev study budget is spent [final5]', async () => {
+ vi.mocked(allowJevStudy).mockResolvedValueOnce('rate_limited');
+ vi.mocked(collectResearch).mockResolvedValueOnce(scholarly());
+ const body = await (await send('open')).json();
+ expect(researchLenses).not.toHaveBeenCalled(); expect(checkHistory).not.toHaveBeenCalled(); expect(allowJevStudy).toHaveBeenCalledOnce();
+ expect(body.discovery.history).toBe('failed'); expect(body.discovery.sources).toBe('partial');
+});
+// Value: protects=Academia status honesty fails_when=a refused paper search still reports papers as complete why_new=final5 review
+it('reports papers as partial when the paper search budget refused this run [final5]', async () => {
+ vi.stubEnv('OPENALEX_API_KEY', 'oa-key');
+ vi.mocked(allowPaperSearch).mockResolvedValueOnce('rate_limited');
+ vi.mocked(passagePapers).mockResolvedValueOnce({ items: [], status: 'complete' });
+ expect((await (await send('open')).json()).discovery.papers).toBe('partial');
+});
+// Value: protects=Sources status honesty fails_when=a failed lens search still reports sources as complete why_new=final5 review
+it('reports sources as partial when a lens search failed [final5]', async () => {
+ vi.mocked(collectResearch).mockResolvedValueOnce(scholarly());
+ vi.mocked(researchLenses).mockResolvedValueOnce({ discoveries: [], documents: [], historyChecked: true, failed: true });
+ expect((await (await send('open')).json()).discovery.sources).toBe('partial');
 });
 it('retains validated previews without expansion when storage is unavailable', async () => {
  vi.mocked(savePacket).mockRejectedValueOnce(new Error('storage unavailable'));

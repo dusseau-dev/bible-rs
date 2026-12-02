@@ -6,11 +6,11 @@ import type { DiscoveryResult, StudyGroup, StudyPassage, StudyRequest, StudyResu
 import type { Discovery } from '#lib/read/discoveries.js';
 import { generateStudy } from '#lib/server/study/answer.js';
 import { localEvidence, passageFrom, passageLabel, passageVideos, verifiedPassageVideos } from '#lib/server/study/evidence.js';
-import { allowDiscovery, allowPaperSearch, allowStudy, allowVideoRefresh } from '#lib/server/study/limits.js';
+import { allowDiscovery, allowJevStudy, allowPaperSearch, allowStudy, allowVideoRefresh } from '#lib/server/study/limits.js';
 import { boundPacket, collectResearch, scriptureIds, type ResearchDocument, type ResearchPacket } from '#lib/server/study/research-packet.js';
 import { selectDiscoveries } from '#lib/server/study/discoveries.js';
 import { discoveryUnits } from '#lib/server/study/discovery-schema.js';
-import { checkHistory, hideUnchecked } from '#lib/server/study/history-check.js';
+import { checkHistory, dropHistory, hideUnchecked } from '#lib/server/study/history-check.js';
 import { capPerLens, rankDiscoveries, researchLenses, STUDY_RUN_MS, type LensOutcome } from '#lib/server/study/lens-research.js';
 import { PROMPT_VERSION, savePacket } from '#lib/server/study/lesson-store.js';
 import { searchFailed } from '#lib/server/study/search-log.js';
@@ -88,6 +88,10 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 	hideUnchecked(result);
 	progress();
 	let historyChecked = true;
+	// Lens research and the history check spend Jev: charged once per new study against a daily cap, failing closed.
+	let jevGrant: Promise<boolean> | undefined;
+	const jevAllowed = () => jevGrant ??= allowJevStudy().then(decision => decision === 'allowed');
+	const historyFor = async () => await jevAllowed() ? checkHistory(result, signal) : dropHistory(result);
 	const addSources = (documents: ResearchDocument[]) => {
 		const known = new Set(result.sources.map(source => source.id));
 		// A collected historical record has no lens yet, so it stays hidden like the ones Jev has not checked (story 9).
@@ -102,6 +106,7 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 	let packet: ResearchPacket | null = null;
 	let discoveries: Discovery[] = [];
 	let transient = false;
+	let paperDenied = false;
 	// Each group lands in the result as soon as it settles, so a slow search holds up only itself.
 	const tasks: Promise<void>[] = [
 		Promise.allSettled([
@@ -132,20 +137,27 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 					progress();
 				};
 				// Checked before either task starts: awaiting it inside the list would leave an early rejection unhandled.
-				const paperKey = openAlexKey && await allowPaperSearch(client) === 'allowed' ? openAlexKey : undefined;
+				const paperGrant = openAlexKey ? await allowPaperSearch(client) : 'disabled';
+				const paperKey = paperGrant === 'allowed' ? openAlexKey : undefined;
+				// A refused paper search leaves Academia short this run, so the study is not cached as complete.
+				if (paperGrant === 'rate_limited' || paperGrant === 'failed') { transient = true; paperDenied = true; }
+				const jevOk = await jevAllowed();
+				if (!jevOk) searchFailed('jev-budget', new Error('jev study budget unavailable'));
 				const [selected, lenses] = await Promise.allSettled([
 					selectDiscoveries(collected, aiKey, AbortSignal.any([signal, AbortSignal.timeout(50_000)]), ['related', 'reflection']).then(items => { general.push(...items); show(); return items; }),
-					researchLenses({
+					jevOk ? researchLenses({
 						packet: collected, passage: { reference: result.reference, text: result.passageText, context: result.contextText },
 						aiKey, exaKey: searchExa ? exaKey : undefined, signal,
 						openAlexKey: paperKey
 					}, found => { addSources(found.documents); lensFound.push(...found.discoveries); show(); })
+						: Promise.resolve<LensOutcome>({ discoveries: [], documents: [], historyChecked: false, failed: true })
 				]);
 				if (selected.status === 'rejected') { searchFailed('discoveries', selected.reason); transient = true; }
 				if (lenses.status === 'rejected') { searchFailed('lens-plan', lenses.reason); transient = true; }
 				const lens: LensOutcome = lenses.status === 'fulfilled' ? lenses.value : { discoveries: [], documents: [], historyChecked: false, failed: true };
 				historyChecked &&= lens.historyChecked;
 				transient ||= lens.failed;
+				if (lens.failed && discovery.sources === 'complete') discovery.sources = 'partial';
 				discoveries = rankDiscoveries([...general, ...lens.discoveries], result.sources);
 				const citedIds = new Set(discoveries.flatMap(d => discoveryUnits(d).flatMap(u => u.sourceIds)));
 				packet = boundPacket({ ...collected, documents: [...lens.documents, ...collected.documents] }, new Set([...citedIds, ...scriptureIds(collected)]));
@@ -163,10 +175,11 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 	else tasks.push((searchExa ? discover(passage, exaKey!).then(items => ({ items, status: 'complete' as const })) : Promise.resolve<DiscoveryResult<StudySource>>({ items: [], status: exaPermission as Exclude<typeof exaPermission, 'allowed'> }))
 		.then((research) => { result.sources.push(...research.items); discovery.sources = research.status; }, () => {}));
 	await Promise.all(tasks);
+	if (paperDenied && discovery.papers === 'complete') discovery.papers = 'partial';
 
 	if (open) {
 		// Checked after collection, so collected records get a lens or are dropped (story 9).
-		historyChecked &&= await checkHistory(result, signal);
+		historyChecked &&= await historyFor();
 		discovery.history = historyChecked ? 'complete' : 'failed';
 		return { result, packet, discoveries, transient };
 	}
@@ -193,7 +206,7 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 			? 'Answers are unavailable right now. Try again later.'
 			: 'AI explanations are unavailable right now. Sources and language data are still available.';
 	}
-	discovery.history = await checkHistory(result, signal) ? 'complete' : 'failed';
+	discovery.history = await historyFor() ? 'complete' : 'failed';
 	return { result, packet, discoveries, transient };
 }
 

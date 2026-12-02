@@ -202,9 +202,9 @@ export async function researchLenses(input: LensInput, onLens?: (found: Found) =
 		return Array.isArray(entry?.questions) ? entry.questions.filter((q): q is string => typeof q === 'string' && !!q.trim()).map(q => q.trim().slice(0, 300)).slice(0, LENS_LIMITS.questions) : [];
 	};
 	let historyChecked = true;
-	// A plan with no questions for any lens is malformed output, not an empty passage: report it so the study is not cached.
-	let failed = PERSPECTIVES.every(p => !questionsFor(p).length);
-	if (failed) searchFailed('lens-questions', new Error('no questions planned'));
+	// A plan without a perspectives list is malformed output: report it so the study is not cached. A valid plan with no questions is an empty passage.
+	let failed = !Array.isArray(planned?.perspectives);
+	if (failed) searchFailed('lens-questions', new Error('malformed plan'));
 	const results = await Promise.all(PERSPECTIVES.map(async (p): Promise<Found> => {
 		const began = Date.now();
 		try {

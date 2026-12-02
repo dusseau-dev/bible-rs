@@ -1,6 +1,6 @@
 import { HISTORY_TOPICS, type HistoryLens } from '#lib/read/history-topics.js';
 import type { StudyResult } from '#lib/read/study.js';
-import { askNouls, type Nouls } from './jev.js';
+import { askNouls, JevBadAnswer, JevUnavailable, type Nouls } from './jev.js';
 import { searchFailed } from './search-log.js';
 
 /**
@@ -15,6 +15,22 @@ export interface LensVerdict { lens: HistoryLens; fit: number }
 export interface JevNote { title?: string; text: string }
 
 const lensKey = (index: number) => `lens_${index}`;
+
+/** Jev requests in flight at once for one study, so a long list of records cannot fan out unbounded. */
+export const JEV_CONCURRENCY = 4;
+
+/** Maps items with at most `limit` calls in flight, keeping input order. After a failure no new call starts. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	let next = 0, failed = false;
+	const worker = async () => {
+		try {
+			while (!failed && next < items.length) { const index = next++; results[index] = await fn(items[index]); }
+		} catch (cause) { failed = true; throw cause; }
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	return results;
+}
 
 /** One yes/no question per lens goal, plus whether the note adds anything the passage does not already say. */
 export const historyQuestions = (): Nouls => ({
@@ -45,10 +61,17 @@ export function hideUnchecked(result: StudyResult) {
 	for (const source of result.sources) if (source.kind === 'historical_record') source.lens = null;
 }
 
+/** Hides every history result: history claims are dropped and records lose their lens. Returns false: no check completed. */
+export function dropHistory(result: StudyResult): false {
+	result.claims = result.claims.filter(claim => claim.layer !== 'history');
+	for (const source of result.sources) if (source.kind === 'historical_record') { source.lens = null; delete source.fit; }
+	return false;
+}
+
 /**
  * Files history claims and historical records under the lens Jev judges they serve, and drops the rest.
- * If Jev is unavailable, every unchecked history result is hidden (owner decision, 2026-12-01).
- * Returns whether the check completed.
+ * A bad answer or error for one note drops only that note. If Jev is unavailable, every unchecked
+ * history result is hidden (owner decision, 2026-12-01). Returns whether the check completed.
  */
 export async function checkHistory(result: StudyResult, signal?: AbortSignal): Promise<boolean> {
 	const passage: JevPassage = { reference: result.reference, text: result.passageText, context: result.contextText };
@@ -56,26 +79,29 @@ export async function checkHistory(result: StudyResult, signal?: AbortSignal): P
 	const records = result.sources.filter(source => source.kind === 'historical_record');
 	hideUnchecked(result);
 	try {
-		const [claimVerdicts, recordVerdicts] = await Promise.all([
-			Promise.all(claims.map(claim => judgeHistory(passage, { title: claim.title, text: claim.text }, signal))),
-			Promise.all(records.map(record => judgeHistory(passage, { title: record.title, text: record.excerpt }, signal)))
-		]);
-		const kept = new Map(claims.map((claim, index) => [claim, claimVerdicts[index].verdict]));
+		const notes: JevNote[] = [
+			...claims.map(claim => ({ title: claim.title, text: claim.text })),
+			...records.map(record => ({ title: record.title, text: record.excerpt }))
+		];
+		const verdicts = await mapLimit(notes, JEV_CONCURRENCY, note => judgeHistory(passage, note, signal).then(judged => judged.verdict, (cause: unknown) => {
+			if (cause instanceof JevUnavailable && !(cause instanceof JevBadAnswer)) throw cause;
+			searchFailed('jev-history', cause);
+			return null;
+		}));
+		const kept = new Map(claims.map((claim, index) => [claim, verdicts[index]]));
 		result.claims = result.claims.flatMap(claim => {
 			if (claim.layer !== 'history') return [claim];
 			const verdict = kept.get(claim);
 			return verdict ? [{ ...claim, ...verdict }] : [];
 		});
 		records.forEach((record, index) => {
-			const verdict = recordVerdicts[index].verdict;
+			const verdict = verdicts[claims.length + index];
 			record.lens = verdict?.lens ?? null;
 			if (verdict) record.fit = verdict.fit;
 		});
 		return true;
 	} catch (cause) {
 		searchFailed('jev-history', cause);
-		result.claims = result.claims.filter(claim => claim.layer !== 'history');
-		for (const record of records) { record.lens = null; delete record.fit; }
-		return false;
+		return dropHistory(result);
 	}
 }

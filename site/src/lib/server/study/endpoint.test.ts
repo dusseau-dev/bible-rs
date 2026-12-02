@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-const limits = vi.hoisted(() => ({ allowStudy: vi.fn(), allowDiscovery: vi.fn(), allowVideoRefresh: vi.fn(), allowAi: vi.fn() }));
+const limits = vi.hoisted(() => ({ allowStudy: vi.fn(), allowDiscovery: vi.fn(), allowVideoRefresh: vi.fn(), allowAi: vi.fn(), allowJevStudy: vi.fn() }));
 vi.mock('./limits.js', () => limits);
 vi.mock('#lib/redis.js', () => ({ redis: null }));
 vi.mock('$app/env/private', () => ({ CHEAPERINFERENCE_API_KEY: '', OPENAI_API_KEY: '' }));
@@ -11,7 +11,7 @@ const send = (body: unknown = input, headers: Record<string, string> = {}) => {
  return POST({ url, request: new Request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) }), getClientAddress: () => 'test' } as Parameters<typeof POST>[0]) as Promise<Response>;
 };
 beforeEach(() => {
- limits.allowStudy.mockResolvedValue('allowed'); limits.allowDiscovery.mockResolvedValue('disabled'); limits.allowAi.mockResolvedValue(false); limits.allowVideoRefresh.mockResolvedValue(false);
+ limits.allowStudy.mockResolvedValue('allowed'); limits.allowDiscovery.mockResolvedValue('disabled'); limits.allowAi.mockResolvedValue(false); limits.allowVideoRefresh.mockResolvedValue(false); limits.allowJevStudy.mockResolvedValue('allowed');
  for (const key of ['EXA_API_KEY', 'YOUTUBE_API_KEY', 'OPENALEX_API_KEY']) vi.stubEnv(key, '');
  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('provider private details')));
 });

@@ -27,6 +27,13 @@ it('rejects an ellipsis quote stitched from fragments shorter than 8 characters'
  expect(quoteOccurs(excerpt, 'liberty to glean behind the reapers ... a right')).toBe(false);
  expect(quoteOccurs(excerpt, 'liberty to glean behind the reapers ... not')).toBe(false);
 });
+// Value: protects=a malformed review is a failure, not "nothing supported"; fails_when=a missing assessments array resolves to an empty set; why_new=final5 review
+it('rejects a review without an assessments array, but accepts a real empty one [final5]', async () => {
+ vi.mocked(requestJson).mockResolvedValue({});
+ await expect(reviewUnits([{ ...unit }], packet, 'key', AbortSignal.timeout(1000))).rejects.toThrow('malformed evidence review');
+ vi.mocked(requestJson).mockResolvedValue({ assessments: [] });
+ expect(await reviewUnits([{ ...unit }], packet, 'key', AbortSignal.timeout(1000))).toEqual(new Set());
+});
 it('keeps verified support from an uncited document as a citation, and rejects an invented quote [D6]', async () => {
  const both = { ...packet, documents: [...packet.documents, { role: 'foundation', source: { id: 'other', excerpt: 'Another source also names the governor.', kind: 'academic' } }] } as ResearchPacket;
  const extra = { sourceId: 'other', quote: 'Another source also names' };

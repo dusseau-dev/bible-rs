@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('./jev.js', async (actual) => ({ ...await actual<typeof import('./jev.js')>(), askNouls: vi.fn() }));
-import { askNouls, JevUnavailable } from './jev.js';
-import { checkHistory, hideUnchecked, historyQuestions, lensVerdict, LENS_THRESHOLDS } from './history-check';
+import { askNouls, JevBadAnswer, JevUnavailable } from './jev.js';
+import { checkHistory, dropHistory, hideUnchecked, JEV_CONCURRENCY, historyQuestions, lensVerdict, LENS_THRESHOLDS } from './history-check';
 import { HISTORY_TOPICS } from '#lib/read/history-topics.js';
 import type { StudyResult, StudySource } from '#lib/read/study.js';
 
@@ -45,6 +45,53 @@ it('hides every unchecked history result when Jev is unavailable, and logs why w
 	expect(result.claims.map(c => c.layer)).toEqual(['language']);
 	expect(result.sources[0].lens).toBeNull();
 	expect(logged()).toEqual([{ event: 'search-failed', search: 'jev-history', reason: 'http 401' }]);
+});
+
+// Value: protects=one bad note does not hide all history; fails_when=a bad answer or ordinary error drops every note; why_new=final5 review
+it.each([
+	['a bad answer', new JevBadAnswer('missing answer'), 'missing answer'],
+	['an ordinary error', new Error('boom'), 'boom']
+])('drops only the note that got %s and keeps the rest [final5]', async (_name, error, reason) => {
+	vi.mocked(askNouls).mockRejectedValueOnce(error).mockResolvedValueOnce(answers(2, 0.8));
+	const result = study();
+	expect(await checkHistory(result)).toBe(true);
+	expect(result.claims.map(c => c.layer)).toEqual(['language']);
+	expect(result.sources[0]).toMatchObject({ lens: 'Politics and power', fit: 0.8 });
+	expect(logged()).toEqual([{ event: 'search-failed', search: 'jev-history', reason }]);
+});
+
+// Value: protects=an outage hides all history even when another note already passed; fails_when=a JevUnavailable is treated per note; why_new=final5 review
+it('hides all history when Jev is unavailable for any note, even after another note passed [final5]', async () => {
+	vi.mocked(askNouls).mockResolvedValueOnce(answers(1, 0.9)).mockRejectedValueOnce(new JevUnavailable('backoff'));
+	const result = study();
+	expect(await checkHistory(result)).toBe(false);
+	expect(result.claims.map(c => c.layer)).toEqual(['language']);
+	expect(result.sources[0].lens).toBeNull();
+});
+
+// Value: protects=a long record list cannot fan out unbounded Jev calls; fails_when=more than JEV_CONCURRENCY calls are in flight; why_new=final5 review
+it('keeps at most JEV_CONCURRENCY Jev calls in flight and keeps verdicts in order [final5]', async () => {
+	let inFlight = 0, peak = 0;
+	vi.mocked(askNouls).mockImplementation(async () => {
+		peak = Math.max(peak, ++inFlight);
+		await new Promise(resolve => setTimeout(resolve, 1));
+		inFlight--;
+		return answers(1, 0.9);
+	});
+	const result = { ...study(), sources: Array.from({ length: 10 }, (_, i) => record(`r${i}`)) };
+	expect(await checkHistory(result)).toBe(true);
+	expect(askNouls).toHaveBeenCalledTimes(11);
+	expect(peak).toBe(JEV_CONCURRENCY);
+	expect(result.sources.every(source => source.lens === 'Economics')).toBe(true);
+});
+
+it('dropHistory removes history claims and record lenses and reports no completed check [final5]', () => {
+	const result = study();
+	Object.assign(result.sources[0], { lens: 'Economics', fit: 0.9 });
+	expect(dropHistory(result)).toBe(false);
+	expect(result.claims.map(c => c.layer)).toEqual(['language']);
+	expect(result.sources[0].lens).toBeNull();
+	expect(result.sources[0]).not.toHaveProperty('fit');
 });
 
 it('hides records while the check runs, so a streamed snapshot never shows them unchecked [AC-6]', async () => {

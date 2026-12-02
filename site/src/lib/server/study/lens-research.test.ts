@@ -275,7 +275,14 @@ it('reports a malformed question plan as failed, so an empty study is not cached
 	jev();
 	const outcome = await researchLenses(input());
 	expect(outcome).toMatchObject({ discoveries: [], failed: true });
-	expect(vi.mocked(console.warn).mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual({ event: 'search-failed', search: 'lens-questions', reason: 'no questions planned' });
+	expect(vi.mocked(console.warn).mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual({ event: 'search-failed', search: 'lens-questions', reason: 'malformed plan' });
+});
+
+// Value: protects=a valid plan with no questions is not a failure; fails_when=an empty perspectives list marks sources partial; why_new=final5 review
+it('accepts a valid plan with no questions as complete, not failed [final5]', async () => {
+	vi.mocked(requestJson).mockResolvedValue({ perspectives: [] });
+	jev();
+	expect(await researchLenses(input())).toMatchObject({ discoveries: [], failed: false });
 });
 
 it('reports an answer without an items array as failed, but accepts a real empty answer [final4]', async () => {

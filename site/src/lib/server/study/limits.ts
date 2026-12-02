@@ -100,6 +100,9 @@ async function allowGlobal(limiter: typeof lensSearchGlobal): Promise<LimitDecis
 
 export const allowLensSearch = () => allowGlobal(lensSearchGlobal);
 export const allowJevCheck = () => allowGlobal(jevCheckGlobal);
+// Jev work per new study (lens research and the history check); callers fail closed without Redis or on error.
+const jevStudyGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(100, '1 d'), prefix: 'bible:study:jev-study' });
+export const allowJevStudy = () => allowGlobal(jevStudyGlobal);
 
 /** Status polling has its own durable limit and never spends a generation grant. */
 export async function allowLessonStatus(owner: string): Promise<LimitDecision> {
