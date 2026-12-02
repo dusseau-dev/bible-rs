@@ -30,12 +30,12 @@ import { collectResearch } from './research-packet.js';
 import { selectDiscoveries } from './discoveries.js';
 import { savePacket } from './lesson-store.js';
 import { generateStudy } from './answer.js';
-import { allowPaperSearch, allowStudy } from './limits.js';
+import { allowJevStudy, allowPaperSearch, allowStudy } from './limits.js';
 import { checkHistory } from './history-check.js';
 import { researchLenses } from './lens-research.js';
 import { POST } from '../../../routes/api/study/+server';
 import { fixturePacket, fixtureDiscovery } from './discovery-fixtures';
-import { KEEP_SECONDS, PARTIAL_SECONDS, sharedKey } from './shared.js';
+import { KEEP_SECONDS, PARTIAL_SECONDS, refreshAfter, sharedKey } from './shared.js';
 import type { StudyResult, StudyStreamEvent } from '#lib/read/study.js';
 
 const passage = fixturePacket().passage;
@@ -219,4 +219,19 @@ it('records the History status as failed when the Jev history check fails [story
 	await send();
 	expect(stored()?.value.result.discovery?.history).toBe('failed');
 	expect(stored()?.value.complete).toBe(false);
+});
+
+// Value: protects=a spent Jev budget is retried on the normal schedule; fails_when=a rate-limited history is labelled failed and refreshed every 30 minutes; why_new=final6 review
+it('records History as rate limited when the Jev study budget is spent [final6]', async () => {
+	vi.mocked(allowJevStudy).mockResolvedValueOnce('rate_limited');
+	await send();
+	expect(stored()?.value.result.discovery?.history).toBe('rate_limited');
+	expect(vi.mocked(checkHistory)).not.toHaveBeenCalled();
+});
+
+// Value: protects=refresh timing; fails_when=a rate-limited History refreshes as fast as a failed one; why_new=final6 review
+it('refreshes a rate-limited History after an hour and a failed one after 30 minutes [final6]', () => {
+	const study = (history: string) => ({ cachedAt: 0, complete: false, result: { discovery: { history } } }) as never;
+	expect(refreshAfter(study('rate_limited'))).toBe(3_600_000);
+	expect(refreshAfter(study('failed'))).toBe(1_800_000);
 });

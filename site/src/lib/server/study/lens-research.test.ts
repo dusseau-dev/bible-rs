@@ -6,7 +6,7 @@ vi.mock('./research-packet.js', async (actual) => ({ ...await actual<typeof impo
 vi.mock('./academic.js', () => ({ abstractDocuments: vi.fn(async () => []) }));
 import { requestJson } from './answer.js';
 import { reviewUnits } from './evidence-review.js';
-import { askNouls, JevUnavailable } from './jev.js';
+import { askNouls, JevBadAnswer, JevUnavailable } from './jev.js';
 import { foundationDocuments, type ResearchDocument } from './research-packet.js';
 import { abstractDocuments } from './academic.js';
 import { ACADEMIA_THRESHOLDS, capPerLens, LENS_LIMITS, PERSPECTIVES, rankDiscoveries, researchLenses, STUDY_RUN_MS } from './lens-research';
@@ -324,4 +324,34 @@ it('does not mark History unchecked when only Academia\'s Jev check fails [story
 	});
 	const outcome = await researchLenses(input());
 	expect(outcome).toMatchObject({ discoveries: [], historyChecked: true });
+});
+
+const searchLogs = () => vi.mocked(console.warn).mock.calls.map(([line]) => JSON.parse(String(line)));
+
+// Value: protects=a malformed question plan is reported, not trusted; fails_when=a plan with bad questions or an unknown lens throws or reports success; why_new=final6 review
+it.each([
+	[{ perspectives: [{ id: 'Economics', questions: null }] }],
+	[{ perspectives: [{ id: 'Economics', questions: 'x' }] }],
+	[{ perspectives: [{ id: 'Nope', questions: ['q'] }] }]
+])('a malformed question plan marks research failed [final6] %#', async plan => {
+	vi.mocked(requestJson).mockResolvedValue(plan as never);
+	jev();
+	const outcome = await researchLenses(input());
+	expect(outcome.failed).toBe(true);
+	expect(searchLogs()).toContainEqual({ event: 'search-failed', search: 'lens-questions', reason: 'malformed plan' });
+});
+
+// Value: protects=one bad Jev answer costs one card, not the lens or History; fails_when=a JevBadAnswer rejects the whole lens or marks History unchecked; why_new=final6 review
+it('one bad Jev answer drops only that card [final6]', async () => {
+	ai({ Economics: ['Who could glean?'] }, () => generated(2));
+	jev();
+	const checked = vi.mocked(askNouls).getMockImplementation()!;
+	vi.mocked(askNouls).mockImplementation(async (state, questions, signal) => {
+		if ((state as { note?: { title?: string } }).note?.title === 'Discovery 0') throw new JevBadAnswer('malformed');
+		return checked(state, questions, signal);
+	});
+	const outcome = await researchLenses(input());
+	expect(outcome.discoveries).toHaveLength(1);
+	expect(outcome).toMatchObject({ failed: true, historyChecked: true });
+	expect(searchLogs()).toContainEqual({ event: 'search-failed', search: 'jev-answer-economics', reason: 'malformed' });
 });

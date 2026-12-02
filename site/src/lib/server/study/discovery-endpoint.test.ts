@@ -89,7 +89,7 @@ it('skips lens research and hides History when the Jev study budget is spent [fi
  vi.mocked(collectResearch).mockResolvedValueOnce(scholarly());
  const body = await (await send('open')).json();
  expect(researchLenses).not.toHaveBeenCalled(); expect(checkHistory).not.toHaveBeenCalled(); expect(allowJevStudy).toHaveBeenCalledOnce();
- expect(body.discovery.history).toBe('failed'); expect(body.discovery.sources).toBe('partial');
+ expect(body.discovery.history).toBe('rate_limited'); expect(body.discovery.sources).toBe('partial');
 });
 // Value: protects=Academia status honesty fails_when=a refused paper search still reports papers as complete why_new=final5 review
 it('reports papers as partial when the paper search budget refused this run [final5]', async () => {

@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import { readBody } from '#lib/server/body.js';
 import { CHEAPERINFERENCE_API_KEY, OPENAI_API_KEY } from '$app/env/private';
 import type { RequestHandler } from './$types';
-import type { DiscoveryResult, StudyGroup, StudyPassage, StudyRequest, StudyResult, StudySource, StudyStreamEvent, StudyTestimonial } from '#lib/read/study.js';
+import type { DiscoveryResult, DiscoveryStatus, StudyGroup, StudyPassage, StudyRequest, StudyResult, StudySource, StudyStreamEvent, StudyTestimonial } from '#lib/read/study.js';
 import type { Discovery } from '#lib/read/discoveries.js';
 import { generateStudy } from '#lib/server/study/answer.js';
 import { localEvidence, passageFrom, passageLabel, passageVideos, verifiedPassageVideos } from '#lib/server/study/evidence.js';
@@ -91,7 +91,11 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 	// Lens research and the history check spend Jev: charged once per new study against a daily cap, failing closed.
 	let jevGrant: Promise<boolean> | undefined;
 	const jevAllowed = () => jevGrant ??= allowJevStudy().then(decision => decision === 'allowed');
-	const historyFor = async () => await jevAllowed() ? checkHistory(result, signal) : dropHistory(result);
+	// Over the daily cap the history is dropped and reported as rate limited, so it is retried on the normal schedule, not every 30 minutes.
+	const historyStatus = async (lensChecked = true): Promise<DiscoveryStatus> => {
+		if (!await jevAllowed()) { dropHistory(result); return 'rate_limited'; }
+		return await checkHistory(result, signal) && lensChecked ? 'complete' : 'failed';
+	};
 	const addSources = (documents: ResearchDocument[]) => {
 		const known = new Set(result.sources.map(source => source.id));
 		// A collected historical record has no lens yet, so it stays hidden like the ones Jev has not checked (story 9).
@@ -179,8 +183,7 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 
 	if (open) {
 		// Checked after collection, so collected records get a lens or are dropped (story 9).
-		historyChecked &&= await historyFor();
-		discovery.history = historyChecked ? 'complete' : 'failed';
+		discovery.history = await historyStatus(historyChecked);
 		return { result, packet, discoveries, transient };
 	}
 	if (aiKey) {
@@ -206,7 +209,7 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 			? 'Answers are unavailable right now. Try again later.'
 			: 'AI explanations are unavailable right now. Sources and language data are still available.';
 	}
-	discovery.history = await historyFor() ? 'complete' : 'failed';
+	discovery.history = await historyStatus();
 	return { result, packet, discoveries, transient };
 }
 

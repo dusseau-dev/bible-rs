@@ -16,8 +16,27 @@ export class JevBadAnswer extends JevUnavailable {}
 
 /** After an outage (timeout, network or HTTP error), Jev is not called again for this long, so a down service is not hammered. */
 export const JEV_BACKOFF_MS = 30 * 60_000;
+/** Jev requests in flight at once across the server, so many studies or a long list of records cannot fan out unbounded. */
+export const JEV_CONCURRENCY = 4;
 let unavailableUntil = 0;
-export function resetJevBackoff() { unavailableUntil = 0; }
+let inFlight = 0;
+const waiting: Array<() => void> = [];
+export function resetJevBackoff() { unavailableUntil = 0; inFlight = 0; waiting.length = 0; }
+/** Waits for a free Jev slot; a caller that is aborted while waiting leaves the queue without ever calling Jev. */
+async function acquire(signal?: AbortSignal) {
+	if (signal?.aborted) throw new JevUnavailable('aborted');
+	if (inFlight < JEV_CONCURRENCY) { inFlight++; return; }
+	await new Promise<void>((resolve, reject) => {
+		const go = () => { signal?.removeEventListener('abort', stop); resolve(); };
+		const stop = () => { waiting.splice(waiting.indexOf(go), 1); reject(new JevUnavailable('aborted')); };
+		waiting.push(go);
+		signal?.addEventListener('abort', stop, { once: true });
+	});
+}
+/** Hands the slot to the next waiter, or frees it. */
+function release() { const next = waiting.shift(); if (next) next(); else inFlight--; }
+/** Statuses that mean this request was refused, not that Jev is down. */
+const BAD_REQUEST = new Set([400, 413, 422]);
 const outage = (reason: string) => { unavailableUntil = Date.now() + JEV_BACKOFF_MS; return new JevUnavailable(reason); };
 
 /**
@@ -31,26 +50,36 @@ export async function askNouls<Q extends Nouls>(state: unknown, questions: Q, si
 	const proxied = !key && !!proxyUrl && !!proxyToken;
 	if (!key && !proxied) throw new JevUnavailable('no key');
 	if (proxied && !secureUrl(proxyUrl!)) throw new JevUnavailable('proxy url must be https');
-	if (Date.now() < unavailableUntil) throw new JevUnavailable('backoff');
 	const request = proxied
 		? { url: proxyUrl!, token: proxyToken!, timeoutMs: JEV_PROXY_TIMEOUT_MS, body: { state, questions } }
 		: { url: 'https://api.typesafe.ai/v1/systemone', token: key!, timeoutMs: JEV_TIMEOUT_MS, body: { model: JEV_MODEL, state, questions: Object.fromEntries(Object.entries(questions).map(([name, instructions]) => [name, { type: 'noul', instructions }])) } };
-	const timeout = AbortSignal.timeout(request.timeoutMs);
-	let response: Response;
+	if (Date.now() < unavailableUntil) throw new JevUnavailable('backoff');
+	await acquire(signal);
+	let data: { answers?: Record<string, { noul?: unknown } | number> } | null;
 	try {
-		response = await fetch(request.url, {
+		// Checked again after the wait, so callers queued behind an outage do not call Jev.
+		if (Date.now() < unavailableUntil) throw new JevUnavailable('backoff');
+		const timeout = AbortSignal.timeout(request.timeoutMs);
+		const response = await fetch(request.url, {
 			method: 'POST',
 			headers: { authorization: `Bearer ${request.token}`, 'content-type': 'application/json' },
 			body: JSON.stringify(request.body),
 			signal: signal ? AbortSignal.any([signal, timeout]) : timeout
 		});
+		if (!response.ok) {
+			const reason = proxied ? await proxyFailure(response) : `http ${response.status}`;
+			throw BAD_REQUEST.has(response.status) ? new JevBadAnswer(reason) : outage(reason);
+		}
+		data = await response.json();
 	} catch (cause) {
+		if (cause instanceof JevUnavailable) throw cause;
 		if (signal?.aborted) throw new JevUnavailable('aborted');
+		if (cause instanceof SyntaxError) throw new JevBadAnswer('malformed');
 		const name = cause instanceof Error ? cause.name : '';
 		throw outage(name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'network');
+	} finally {
+		release();
 	}
-	if (!response.ok) throw outage(proxied ? await proxyFailure(response) : `http ${response.status}`);
-	const data = await response.json().catch(() => null) as { answers?: Record<string, { noul?: unknown } | number> } | null;
 	const answers = {} as Record<keyof Q, number>;
 	for (const name of Object.keys(questions) as (keyof Q & string)[]) {
 		const answer = data?.answers?.[name];

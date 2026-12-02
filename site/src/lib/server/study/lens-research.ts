@@ -7,7 +7,7 @@ import { requestJson } from './answer.js';
 import { discoverySchema, discoveryUnits, PAYOFF_BASIS, parseDiscoveries, wellFormedDiscoveries } from './discovery-schema.js';
 import { reviewUnits } from './evidence-review.js';
 import { judgeHistory, type JevNote, type JevPassage } from './history-check.js';
-import { askNouls, JevUnavailable } from './jev.js';
+import { askNouls, JevBadAnswer, JevUnavailable } from './jev.js';
 import { boundPacket, foundationDocuments, mergeDocuments, scriptureIds, type ResearchDocument, type ResearchPacket } from './research-packet.js';
 import { searchFailed } from './search-log.js';
 
@@ -176,7 +176,13 @@ async function researchLens(p: Perspective, input: LensInput, questions: string[
 	const passed = await reviewUnits(items.flatMap(discoveryUnits), reviewed, input.aiKey, signal, { purpose: `Distinct ${p.id} discoveries; reject substantively duplicated ideas.` });
 	input.packet.reviews = [...input.packet.reviews ?? [], ...reviewed.reviews];
 	// The final id is set before the checks, so a recorded check names the card it produced.
-	const checked = await Promise.all(items.filter(d => discoveryUnits(d).every(u => passed.has(u.id))).map(d => checkAnswer(p, input.passage, { ...d, id: randomUUID() }, signal, input.onChecked)));
+	// A bad answer for one card drops that card only; an outage still fails the whole lens.
+	const checked = await Promise.all(items.filter(d => discoveryUnits(d).every(u => passed.has(u.id))).map(d => checkAnswer(p, input.passage, { ...d, id: randomUUID() }, signal, input.onChecked).catch(cause => {
+		if (!(cause instanceof JevBadAnswer)) throw cause;
+		searchFailed(`jev-answer-${p.slug}`, cause);
+		failed = true;
+		return null;
+	})));
 	const discoveries = checked.filter((d): d is Discovery => d !== null)
 		.sort((a, b) => (b.fit ?? 0) - (a.fit ?? 0)).slice(0, LENS_LIMITS.cardsPerLens);
 	const ids = cited(discoveries);
@@ -202,8 +208,10 @@ export async function researchLenses(input: LensInput, onLens?: (found: Found) =
 		return Array.isArray(entry?.questions) ? entry.questions.filter((q): q is string => typeof q === 'string' && !!q.trim()).map(q => q.trim().slice(0, 300)).slice(0, LENS_LIMITS.questions) : [];
 	};
 	let historyChecked = true;
-	// A plan without a perspectives list is malformed output: report it so the study is not cached. A valid plan with no questions is an empty passage.
-	let failed = !Array.isArray(planned?.perspectives);
+	// A plan whose entries are not known lenses with string questions is malformed output: report it so the study is not cached. A valid plan with no questions is an empty passage.
+	const perspectives = planned?.perspectives;
+	const wellFormed = Array.isArray(perspectives) && perspectives.every(e => !!e && PERSPECTIVES.some(p => p.id === e.id) && Array.isArray(e.questions) && e.questions.every(q => typeof q === 'string'));
+	let failed = !wellFormed;
 	if (failed) searchFailed('lens-questions', new Error('malformed plan'));
 	const results = await Promise.all(PERSPECTIVES.map(async (p): Promise<Found> => {
 		const began = Date.now();

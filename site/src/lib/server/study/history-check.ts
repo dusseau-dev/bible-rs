@@ -1,6 +1,7 @@
 import { HISTORY_TOPICS, type HistoryLens } from '#lib/read/history-topics.js';
 import type { StudyResult } from '#lib/read/study.js';
-import { askNouls, JevBadAnswer, JevUnavailable, type Nouls } from './jev.js';
+import { askNouls, JEV_CONCURRENCY, JevBadAnswer, JevUnavailable, type Nouls } from './jev.js';
+export { JEV_CONCURRENCY };
 import { searchFailed } from './search-log.js';
 
 /**
@@ -16,8 +17,6 @@ export interface JevNote { title?: string; text: string }
 
 const lensKey = (index: number) => `lens_${index}`;
 
-/** Jev requests in flight at once for one study, so a long list of records cannot fan out unbounded. */
-export const JEV_CONCURRENCY = 4;
 
 /** Maps items with at most `limit` calls in flight, keeping input order. After a failure no new call starts. */
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { askNouls, JEV_BACKOFF_MS, JEV_MODEL, JEV_PROXY_TIMEOUT_MS, JEV_TIMEOUT_MS, JevBadAnswer, JevUnavailable, resetJevBackoff } from './jev';
+import { askNouls, JEV_BACKOFF_MS, JEV_CONCURRENCY, JEV_MODEL, JEV_PROXY_TIMEOUT_MS, JEV_TIMEOUT_MS, JevBadAnswer, JevUnavailable, resetJevBackoff } from './jev';
 
 beforeEach(() => resetJevBackoff());
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers(); });
@@ -150,6 +150,86 @@ it('a caller abort starts no backoff [final5]', async () => {
 	expect(await reason(askNouls({}, { a: 'q' }, controller.signal))).toBe('aborted');
 	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ answers: { a: { noul: 0.1 } } }))));
 	expect(await askNouls({}, { a: 'q' })).toEqual({ a: 0.1 });
+});
+
+// Value: protects=a refused request is not an outage; fails_when=a 400 or 422 stops every Jev check for 30 minutes; why_new=final6 review
+it.each([400, 422])('HTTP %s is a bad answer that starts no backoff [final6]', async status => {
+	vi.stubEnv('TYPESAFE_API_KEY', 'k');
+	const fetcher = vi.fn().mockResolvedValue(new Response('no', { status }));
+	vi.stubGlobal('fetch', fetcher);
+	const error = await askNouls({}, { a: 'q' }).catch((e: unknown) => e);
+	expect(error).toBeInstanceOf(JevBadAnswer);
+	expect((error as Error).message).toBe(`http ${status}`);
+	await askNouls({}, { a: 'q' }).catch(() => null);
+	expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+// Value: protects=a rate-limited or down Jev is not hammered; fails_when=429 or 503 is treated as a one-off bad request; why_new=final6 review
+it.each([429, 503])('HTTP %s starts the backoff [final6]', async status => {
+	vi.stubEnv('TYPESAFE_API_KEY', 'k');
+	const fetcher = vi.fn().mockResolvedValue(new Response('no', { status }));
+	vi.stubGlobal('fetch', fetcher);
+	const error = await askNouls({}, { a: 'q' }).catch((e: unknown) => e);
+	expect(error).not.toBeInstanceOf(JevBadAnswer);
+	expect(await reason(askNouls({}, { a: 'q' }))).toBe('backoff');
+	expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+// Value: protects=outage detection; fails_when=a body read that fails mid-stream is called a bad answer and Jev keeps being hit; why_new=final6 review
+it('a failed body read is a network outage [final6]', async () => {
+	vi.stubEnv('TYPESAFE_API_KEY', 'k');
+	const fetcher = vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.reject(new TypeError('x')) });
+	vi.stubGlobal('fetch', fetcher);
+	expect(await reason(askNouls({}, { a: 'q' }))).toBe('network');
+	expect(await reason(askNouls({}, { a: 'q' }))).toBe('backoff');
+	expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+// Value: protects=one garbled reply does not stop Jev; fails_when=malformed JSON starts a backoff; why_new=final6 review
+it('malformed JSON is a bad answer that starts no backoff [final6]', async () => {
+	vi.stubEnv('TYPESAFE_API_KEY', 'k');
+	const fetcher = vi.fn().mockImplementation(async () => new Response('not json'));
+	vi.stubGlobal('fetch', fetcher);
+	const error = await askNouls({}, { a: 'q' }).catch((e: unknown) => e);
+	expect(error).toBeInstanceOf(JevBadAnswer);
+	expect((error as Error).message).toBe('malformed');
+	await askNouls({}, { a: 'q' }).catch(() => null);
+	expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+function pendingFetch() {
+	const resolvers: Array<() => void> = [];
+	const fetcher = vi.fn(() => new Promise<Response>(resolve => resolvers.push(() => resolve(new Response(JSON.stringify({ answers: { a: { noul: 0.5 } } }))))));
+	vi.stubGlobal('fetch', fetcher);
+	return { fetcher, resolveAll: () => resolvers.splice(0).forEach(r => r()) };
+}
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+// Value: protects=Jev fan-out is bounded server-wide; fails_when=a long list of records sends every request at once; why_new=final6 review
+it('runs at most JEV_CONCURRENCY requests at once [final6]', async () => {
+	vi.stubEnv('TYPESAFE_API_KEY', 'k');
+	const { fetcher, resolveAll } = pendingFetch();
+	const runs = Array.from({ length: 6 }, () => askNouls({}, { a: 'q' }));
+	await flush();
+	expect(fetcher).toHaveBeenCalledTimes(JEV_CONCURRENCY);
+	resolveAll(); await flush(); resolveAll();
+	expect(await Promise.all(runs)).toEqual(Array(6).fill({ a: 0.5 }));
+	expect(fetcher).toHaveBeenCalledTimes(6);
+});
+
+// Value: protects=an aborted study frees its place in the queue; fails_when=an aborted waiter still calls Jev later; why_new=final6 review
+it('a caller aborted while waiting for a slot never calls Jev [final6]', async () => {
+	vi.stubEnv('TYPESAFE_API_KEY', 'k');
+	const { fetcher, resolveAll } = pendingFetch();
+	const running = Array.from({ length: JEV_CONCURRENCY }, () => askNouls({}, { a: 'q' }));
+	const controller = new AbortController();
+	const waiting = askNouls({}, { a: 'q' }, controller.signal);
+	await flush();
+	controller.abort();
+	expect(await reason(waiting)).toBe('aborted');
+	resolveAll();
+	await Promise.all(running);
+	expect(fetcher).toHaveBeenCalledTimes(JEV_CONCURRENCY);
 });
 
 it.each([
