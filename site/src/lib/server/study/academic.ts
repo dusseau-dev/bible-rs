@@ -2,6 +2,7 @@ import { redis } from '#lib/redis.js';
 import { BOOKS } from '#lib/read/books.js';
 import type { DiscoveryResult, StudyPaper, StudyPassage } from '#lib/read/study.js';
 import { allowPaperSearch } from './limits.js';
+import type { ResearchDocument } from './research-packet.js';
 
 const CACHE_SECONDS = 7 * 24 * 60 * 60;
 
@@ -76,6 +77,43 @@ export function mergePapers(reviewed: StudyPaper[], discovered: StudyPaper[]): S
 		seen.add(paper.id);
 		return true;
 	}).sort((a, b) => Number(b.scope === 'direct') - Number(a.scope === 'direct')).slice(0, 6);
+}
+
+/** OpenAlex stores abstracts as word → positions; this puts the words back in reading order. */
+export function abstractText(index: Record<string, number[]> | null | undefined): string {
+	if (!index || typeof index !== 'object') return '';
+	const words: string[] = [];
+	for (const [word, positions] of Object.entries(index)) for (const at of Array.isArray(positions) ? positions : []) if (Number.isInteger(at) && at >= 0 && at < 5000) words[at] = word;
+	return words.filter(Boolean).join(' ');
+}
+
+/**
+ * Open-access abstracts for one Academia research question (story 13), as foundation documents the
+ * answer can cite. Runs inside a study that already ran its paper search, so it takes no grant of its own.
+ */
+export async function abstractDocuments(query: string, key: string, signal: AbortSignal): Promise<ResearchDocument[]> {
+	const url = new URL('https://api.openalex.org/works');
+	url.searchParams.set('search', query.slice(0, 300));
+	url.searchParams.set('filter', 'is_oa:true,is_retracted:false');
+	url.searchParams.set('per-page', '3');
+	url.searchParams.set('select', 'id,display_name,doi,publication_year,authorships,best_oa_location,abstract_inverted_index');
+	const response = await fetch(url, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(7_000)]) });
+	if (!response.ok) throw new Error(`http ${response.status}`);
+	const data = await response.json() as { results?: Array<OpenAlexWork & { abstract_inverted_index?: Record<string, number[]> | null }> };
+	const at = new Date().toISOString();
+	return (data.results ?? []).flatMap((work) => {
+		const excerpt = abstractText(work.abstract_inverted_index).slice(0, 3000);
+		const link = secureUrl(work.best_oa_location?.landing_page_url) || secureUrl(work.best_oa_location?.pdf_url);
+		const title = work.display_name?.trim().slice(0, 200);
+		if (!excerpt || !link || !title || !work.id) return [];
+		const doi = work.doi?.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').toLowerCase() || null;
+		const license = 'Abstract via OpenAlex';
+		return [{
+			source: { id: `openalex:${work.id.split('/').at(-1)}`, title, author: work.authorships?.slice(0, 3).map((item) => item.author?.display_name).filter(Boolean).join(', ') || 'Author unavailable', kind: 'academic' as const, tradition: null, scope: 'related' as const, url: link, location: 'Abstract; passage relevance requires review', license, excerpt },
+			role: 'foundation' as const, contentLevel: 'abstract' as const, publishedAt: work.publication_year ? String(work.publication_year) : null, retrievedAt: at,
+			originalWork: doi ? `doi:${doi}` : work.id, reuse: { license, licenseUrl: null }
+		}];
+	});
 }
 
 /** Search only title/abstract metadata; do not fetch or submit paper bodies to the model. */

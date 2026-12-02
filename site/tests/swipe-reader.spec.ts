@@ -322,6 +322,33 @@ test('search problems show as small badges that expand and stay closed until the
 	await expect(row.getByText('Videos unavailable', { exact: true })).toBeVisible();
 });
 
+test('History cards carry the lens Jev chose, and a failed check hides them behind the History badge [story 9 AC-2, AC-3, AC-6]', async ({ page }) => {
+	let checked = true;
+	const record = historyStudy().sources[0];
+	await page.route('**/api/study', route => route.fulfill({ json: checked
+		? historyStudy({ sources: [{ ...record, lens: 'Economics', fit: 0.9 }, { ...record, id: 'off', title: 'Off-lens record', url: 'https://example.org/off', excerpt: 'A record Jev filed under no lens.', lens: null }], discovery: { ...historyStudy().discovery!, history: 'complete' } })
+		: historyStudy({ sources: [{ ...record, lens: null }], discovery: { ...historyStudy().discovery!, history: 'failed' } }) }));
+	await page.setViewportSize({ width: 390, height: 844 });
+	await openSwipe(page);
+	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	// The keywords say Geography; Jev's lens wins, and the record it dropped is not shown.
+	await expect(folio.locator('.card-top .lens')).toHaveText(['Economics']);
+	await expect(folio.getByText('Off-lens record')).toHaveCount(0);
+
+	checked = false;
+	await folio.getByRole('button', { name: 'Back to reading' }).click();
+	await page.getByRole('region', { name: 'Swipe Scripture reader', exact: true }).focus();
+	await page.keyboard.press('ArrowDown');
+	await expect(page.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:17');
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	const row = folio.getByRole('list', { name: 'Search status' });
+	await expect(row.getByRole('listitem').locator('.badge-label span')).toHaveText(['History unavailable']);
+	await row.getByRole('button', { name: 'History notes could not be checked. Try again later.', exact: true }).click();
+	await expect(row.getByText('History notes could not be checked. Try again later.')).toBeVisible();
+	await expect(folio.locator('.card-top .lens')).toHaveCount(0);
+});
+
 const manyCards = () => historyStudy({ sources: Array.from({ length: 12 }, (_, i) => ({ id: `h${i}`, title: `Record ${i + 1}`, author: 'Museum', kind: 'historical_record' as const, scope: 'context' as const, tradition: null, url: `https://example.org/h${i}`, location: '', license: 'Link only', excerpt: `Historical detail number ${i + 1} about water, travel and settlement in the region.` })) });
 
 test('cards rise in once, give way when pressed, and the list snaps [story 8 AC-1 to AC-3]', async ({ page }) => {

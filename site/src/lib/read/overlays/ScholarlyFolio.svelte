@@ -56,7 +56,7 @@
 		all: STUDY_GROUPS, history: ['discoveries'], related: ['discoveries'], reflection: ['discoveries'],
 		academic: ['discoveries', 'papers'], testimonials: ['testimonials'], videos: ['videos']
 	};
-	const KIND_GROUP: Record<DiscoveryKind, StudyGroup> = { sources: 'discoveries', testimonials: 'testimonials', papers: 'papers', videos: 'videos' };
+	const KIND_GROUP: Record<DiscoveryKind, StudyGroup> = { sources: 'discoveries', testimonials: 'testimonials', papers: 'papers', videos: 'videos', history: 'discoveries' };
 	const isPending = (c: Category | 'all') => (loading && !result) || GROUPS_FOR[c].some(g => pending.includes(g));
 	/** Placeholder cards for what the active category is still waiting on. */
 	const placeholders = $derived(!result ? (loading ? 3 : 0) : Math.min(4, GROUPS_FOR[filter].filter(g => pending.includes(g)).length * 2));
@@ -254,7 +254,7 @@
 						<li data-card class:arrive={arrivals.has(key)} style:--i={arrivals.get(key)} use:reveal={{ key, seen }}>
 							{#if immersive}
 								{@const title = item.title || item.links[0]?.title || item.kind}
-								{@const presentation = studyPresentation(item.category, `${title} ${item.text}`)}
+								{@const presentation = studyPresentation(item.category, `${title} ${item.text}`, item.lens)}
 								<StudyCard {title} label={presentation.label} icon={presentation.icon} scope={item.scope} reactions={app.researchReactions} itemKey={studyItemKey(item.category, title, item.text, item.links[0]?.url)} shareText={item.text} {reference} url={item.links[0]?.url}>
 									{#if item.text !== title}<p class="item-text">{item.text}</p>{/if}
 									{#if item.meta}<p class="meta">{item.meta}</p>{/if}

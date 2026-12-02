@@ -12,7 +12,7 @@ export const categories = [
 export type Category = (typeof categories)[number]['id'];
 type Link = { title: string; url: string };
 /** One thing worth noting, filed under one category with a more specific kind. */
-type Item = { category: Category; kind: string; title?: string; text: string; meta?: string; attribution?: string; links: Link[]; scope: EvidenceScope; video?: StudyVideo };
+type Item = { category: Category; kind: string; title?: string; text: string; meta?: string; attribution?: string; links: Link[]; scope: EvidenceScope; video?: StudyVideo; lens?: string; fit?: number };
 
 export const videoTime = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 const clip = (text: string) => (text.length > 260 ? `${text.slice(0, 257).trimEnd()}…` : text);
@@ -57,7 +57,7 @@ export function itemsFrom(r: StudyResult): Item[] {
 	for (const claim of r.discoveries ? [] : r.claims) {
 		const base = note(claim.title, claim.text, claim.sourceIds);
 		if (claim.layer === 'text') add({ category: 'academic', kind: 'Text & structure', ...base });
-		else if (claim.layer === 'history') add({ category: 'history', kind: historyKind(claim.text), ...base });
+		else if (claim.layer === 'history') add({ category: 'history', kind: claim.lens ?? historyKind(claim.text), lens: claim.lens, fit: claim.fit, ...base });
 		else if (claim.layer === 'language') add({ category: 'academic', kind: 'Language', ...base });
 		else if (claim.layer === 'uncertainty') add({ category: 'academic', kind: 'Debated', ...base });
 		else if (claim.layer === 'interpretation') add({ category: 'academic', kind: claim.tradition ? `${capitalized(claim.tradition)} reading` : 'Interpretation', ...base });
@@ -70,7 +70,8 @@ export function itemsFrom(r: StudyResult): Item[] {
 		const link = [{ title: source.title, url: source.url }];
 		const meta = [source.author, source.license, scopeNote[source.scope]].filter(Boolean).join(' · ');
 		if (source.kind === 'scripture' && source.scope === 'related') add({ category: 'related', kind: 'Related passage', text: clip(source.excerpt), meta, links: link, scope: source.scope });
-		if (source.kind === 'historical_record') add({ category: 'history', kind: historyKind(`${source.title} ${source.excerpt}`), title: source.title, text: clip(source.excerpt), meta, links: link, scope: source.scope });
+		// null: Jev has not checked it, or found it serves no lens (story 9). Absent: stored before the check.
+		if (source.kind === 'historical_record' && source.lens !== null) add({ category: 'history', kind: source.lens ?? historyKind(`${source.title} ${source.excerpt}`), lens: source.lens, fit: source.fit, title: source.title, text: clip(source.excerpt), meta, links: link, scope: source.scope });
 		else if (source.kind === 'study_note' || source.kind === 'commentary' || source.kind === 'academic')
 			add({ category: 'academic', kind: source.kind === 'study_note' ? 'Study note' : source.kind === 'commentary' ? 'Commentary' : 'Scholarship', title: source.title, text: clip(source.excerpt), meta, links: link, scope: source.scope });
 	}
@@ -95,7 +96,7 @@ export function itemsFrom(r: StudyResult): Item[] {
 	}
 	const order = (c: Category) => categories.findIndex((x) => x.id === c);
 	return [...unique.values()]
-		.sort((a, b) => order(a.category) - order(b.category) || scopeRank[a.scope] - scopeRank[b.scope]);
+		.sort((a, b) => order(a.category) - order(b.category) || scopeRank[a.scope] - scopeRank[b.scope] || (b.fit ?? 0) - (a.fit ?? 0));
 }
 
 /** Interpretive categories count discoveries; media categories count resources. */

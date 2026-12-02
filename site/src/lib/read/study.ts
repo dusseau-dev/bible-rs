@@ -1,4 +1,5 @@
 import type { DiscoveryBundle } from './discoveries';
+import type { HistoryLens } from './history-topics';
 /** The web study panel's public request and response contract. */
 export interface StudyPassage {
 	book: number;
@@ -23,6 +24,10 @@ export interface StudySource {
 	location: string;
 	license: string;
 	excerpt: string;
+	/** Historical records only: the lens Jev filed it under, or null when it is hidden (unchecked or off-lens). Absent on results from before the check. */
+	lens?: HistoryLens | null;
+	/** Jev's probability that it serves `lens`, for ranking. */
+	fit?: number;
 }
 
 export interface StudyTerm {
@@ -41,6 +46,9 @@ export interface StudyClaim {
 	text: string;
 	sourceIds: string[];
 	tradition: Tradition;
+	/** History claims: the lens Jev filed it under, with its fit for ranking. */
+	lens?: HistoryLens;
+	fit?: number;
 }
 
 /** Short-form vertical video platforms the Videos tab plays. */
@@ -109,8 +117,8 @@ export interface StudyTestimonial {
 
 export interface StudyResult {
 	discoveries?: DiscoveryBundle;
-	/** Additive for older clients; completed with no results differs from not searched. */
-	discovery?: Record<DiscoveryKind, DiscoveryStatus>;
+	/** Additive for older clients; completed with no results differs from not searched. `history` is absent on results from before story 9. */
+	discovery?: Record<Exclude<DiscoveryKind, 'history'>, DiscoveryStatus> & { history?: DiscoveryStatus };
 	reference: string;
 	passageText: string;
 	contextText: string;
@@ -137,7 +145,8 @@ export type StudyStreamEvent =
 	| { type: 'done'; result: StudyResult }
 	| { type: 'error'; error: string };
 
-export type DiscoveryKind = 'sources' | 'testimonials' | 'papers' | 'videos';
+/** `history` is Jev's check of history results: `failed` hides them all (story 9). */
+export type DiscoveryKind = 'sources' | 'testimonials' | 'papers' | 'videos' | 'history';
 export type DiscoveryStatus = 'complete' | 'disabled' | 'rate_limited' | 'failed' | 'partial';
 export interface DiscoveryResult<T> { items: T[]; status: DiscoveryStatus }
 

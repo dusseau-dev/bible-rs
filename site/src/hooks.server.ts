@@ -3,6 +3,8 @@ import { ownerAuth } from '#lib/server/owner-auth.js';
 import { SESSION_COOKIE } from '#lib/server/auth.js';
 
 const publicPaths = new Set(['/sign-in', '/auth/login', '/privacy', '/support']);
+/** The Jev check route authenticates with its own bearer token (see routes/api/study/jev), not the owner session. */
+const ownTokenPath = '/api/study/jev';
 const unavailable = (data: boolean) => {
 	const error = 'Authentication is temporarily unavailable.';
 	const options = { status: 503, headers: { 'cache-control': 'no-store' } };
@@ -19,7 +21,7 @@ const reader = (path: string) =>
 export const handle: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname.replace(/\/$/, '') || '/';
 	const dataRequest = path.startsWith('/api/') || path.startsWith('/translations/') || event.isDataRequest;
-	if (!publicPaths.has(path)) {
+	if (!publicPaths.has(path) && path !== ownTokenPath) {
 		if (!ownerAuth.ready) return unavailable(dataRequest);
 		try {
 			const email = await ownerAuth.session(event.cookies.get(SESSION_COOKIE));

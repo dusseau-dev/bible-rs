@@ -1,4 +1,5 @@
 import type { StudyPassage, StudySource, Tradition, DiscoveryStatus } from './study';
+import type { HistoryLens } from './history-topics';
 
 export type EvidenceUnit = {
   id: string; text: string; sourceIds: string[];
@@ -8,6 +9,10 @@ export type EvidenceUnit = {
 export type Discovery = {
   id: string; category: 'history' | 'related' | 'academic' | 'reflection';
   title: EvidenceUnit; explanation: EvidenceUnit[]; payoff: EvidenceUnit;
+  /** History discoveries: the lens Jev filed it under. */
+  lens?: HistoryLens;
+  /** Jev's probability that it serves its lens or category, for ranking. */
+  fit?: number;
 };
 export type ResearchImage = {
   id: string; src: string; sourceUrl: string; sourceId: string;

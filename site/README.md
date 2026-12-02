@@ -111,7 +111,7 @@ matched from YouTube metadata, not transcripts. Testimonials are link-only publi
 with exact passage matches before reviewed related themes. `CHEAPERINFERENCE_API_KEY` (preferred)
 or `OPENAI_API_KEY` enables cited summaries and follow-up questions in development and deployment.
 They remain on the server. The API also accepts a per-request key when no server key is configured;
-it is not persisted. AI requests require durable global limits of 60/day and six per minute, shared across server instances.
+it is not persisted. AI requests require durable global limits of 450/day and 40 per minute, shared across server instances.
 Missing Redis, timeouts, exhausted limits, or failed budget checks deny inference; no provider call
 is made, and local evidence remains available when the study request itself is allowed. Discovery notices distinguish
 disabled, limited, failed, partial, and completed searches. Only completed empty searches report no
@@ -135,8 +135,12 @@ Optional server environment variables:
 |---|---|
 | `EXA_API_KEY` | Discover additional links from an approved domain list. Search runs only when both Upstash variables below are set; per-reader and global daily limits apply. |
 | `YOUTUBE_API_KEY` | Refresh reviewed video metadata and, with Upstash configured, search YouTube for passage-matched short and full videos. Results are cached for seven days. Search has per-reader and global daily limits. |
-| `OPENALEX_API_KEY` | With Upstash configured, find open-access scholarly publication metadata through OpenAlex. Results are cached for seven days; no paper body is stored or sent to the AI provider. |
+| `OPENALEX_API_KEY` | With Upstash configured, find open-access scholarly publication metadata through OpenAlex. Results are cached for seven days; no paper body is stored or sent to the AI provider. Academia lens research also searches open-access abstracts with it. |
+| `TYPESAFE_API_KEY` | Jev (TypeSafe) checks research results: it files history notes and records under the lens they serve, screens each lens's research questions, and checks lens answers against their cited excerpts. Server-side only. Without it, or when Jev fails, unchecked history results are hidden and History shows "History unavailable". |
+| `JEV_CHECK_TOKEN` | Enables the owner-only Jev check route (`POST /api/study/jev`) used for calibration and review runs: it answers Jev yes/no questions with the server key and returns a SHA-256 fingerprint of that key. At least 32 random characters; mark Sensitive; remove to disable. Local review runs reach it with `JEV_PROXY_URL` and `JEV_PROXY_TOKEN` (the same token), which are for local review runs only and never set in production. To prove the key is absent from a build or logs, run `node scripts/scan-for-key.mjs .vercel/output` (pipe `vercel logs` into it with `-`); it prints counts only, never the key. |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Required for owner authentication and durable study/AI/discovery limits; also cache successful searches. Unavailable budget checks deny paid work. |
+
+`npm run review:lenses` is the local review run for story 13 (T-7) and story 9 (T-8): it compares the single discovery pass with lens research on 14 passages and writes a Markdown review and a JSON file of history results with Jev's raw answers to `../docs/user-stories/reviews/`. It needs `CHEAPERINFERENCE_API_KEY`, `EXA_API_KEY`, `JEV_PROXY_URL` and `JEV_PROXY_TOKEN` in `.env.development.local` or the environment (`OPENALEX_API_KEY` is optional), ignores `TYPESAFE_API_KEY` so Jev goes through the production check route, and bypasses the shared AI and search rate limits. It spends real AI and Exa credit; set `REVIEW_ONLY="Ruth 2:2,John 3:16"` to run a subset. Once every row of the JSON file has `expected` (`{ "lens": <lens or null>, "beyondText": <boolean> }`) and a one-line `reason`, `CALIBRATION_FILE=<that file> npm run review:calibrate` writes `<name>-calibration.md` beside it, comparing the current history thresholds with the best-scoring ones. It makes no network calls.
 
 To rebuild the licensed data shards from pinned revisions, run
 `python3 scripts/build-study-data.py` in this directory. See [data provenance](../LICENSES/README.md#web-passage-study-data).
@@ -177,10 +181,10 @@ Verify the owned preview with its configured Redis and provider keys: sign in, s
 open Go deeper, follow a History citation, and try Ask. Check source-only behavior when inference
 is unavailable. Do not copy personal browser sessions or expose keys in screenshots or logs.
 Every provider model call (including evidence review) consumes its own durable grant from the
-shared six-per-minute / 60-per-day budget. Legacy answers retain their existing output caps;
+shared 40-per-minute / 450-per-day budget (lens research makes up to 35 model calls for a new passage). Legacy answers retain their existing output caps;
 discovery selection permits 5,000 output tokens and full lessons/review up to 8,000. The daily
-request limit is not a currency-denominated cap. New study routes declare a 90-second host limit,
-with a 75-second request deadline and a shared 50-second composition/review deadline.
+request limit is not a currency-denominated cap. `/api/study` declares a 180-second host limit with a 165-second run deadline;
+the lesson route declares 90 seconds with a 75-second request deadline, and discovery selection keeps a shared 50-second deadline.
 
 ### Expandable discoveries
 

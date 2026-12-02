@@ -7,8 +7,9 @@ import type { ResearchPacket } from './research-packet.js';
  * Open-mode studies shared by every reader for 30 days. Entries hold passage research only:
  * never a reader's question, notes, keys or address. The discovery packet is kept so each reader
  * can be given their own lesson packet when a stored study is served.
+ * Version 2 added lens research and Jev history checks (stories 9 and 13); earlier studies are not reused.
  */
-const VERSION = 1;
+const VERSION = 2;
 /** What a study reads around the passage. Bump it when that changes so old results are not reused. */
 export const CONTEXT_VERSION = 'chapter-so-far-1';
 export const KEEP_SECONDS = 30 * 86_400;
@@ -31,11 +32,17 @@ export const sharedKey = (p: StudyPassage, style: string) =>
 export const isComplete = (result: StudyResult, transient: boolean) =>
 	!transient && Object.values(result.discovery ?? {}).every((status) => status === 'complete' || status === 'disabled');
 
-export const refreshAfter = (study: Pick<SharedStudy, 'cachedAt' | 'complete'>) =>
-	study.cachedAt + (study.complete ? REFRESH_COMPLETE_MS : REFRESH_PARTIAL_MS);
+/**
+ * A failed history check (story 9 AC-7) is retried 30 minutes later. A retry reruns the whole study, so a
+ * Jev outage costs each passage at most one rerun per half hour.
+ */
+const HISTORY_RETRY_MS = 1_800_000;
+const refreshMs = (study: Pick<SharedStudy, 'complete' | 'result'>) =>
+	study.complete ? REFRESH_COMPLETE_MS : study.result?.discovery?.history === 'failed' ? HISTORY_RETRY_MS : REFRESH_PARTIAL_MS;
+export const refreshAfter = (study: Pick<SharedStudy, 'cachedAt' | 'complete' | 'result'>) => study.cachedAt + refreshMs(study);
 export const isStale = (study: SharedStudy, now = Date.now()) => now > refreshAfter(study);
 /** One refresh per passage per refresh interval, across all readers. */
-export const refreshLockSeconds = (study: SharedStudy) => (study.complete ? REFRESH_COMPLETE_MS : REFRESH_PARTIAL_MS) / 1000;
+export const refreshLockSeconds = (study: SharedStudy) => refreshMs(study) / 1000;
 
 export async function readShared(key: string): Promise<SharedStudy | null> {
 	if (!redis) return null;

@@ -24,6 +24,13 @@ it('rejects unknown citations, duplicate IDs, extra fields and padding quotas', 
  const short = discovery(); short.explanation[0].text = 'Too short';
  expect(parseDiscoveries([short], sources)).toEqual([]);
 });
+it('accepts cards of 60 to 200 words, because the AI often overshoots the 80-120 it is asked for', () => {
+ const sized = (words: number) => { const d = discovery(); d.explanation[0].text = Array(words - 15).fill('evidence').join(' '); return d; };
+ expect(parseDiscoveries([sized(59)], sources)).toEqual([]);
+ expect(parseDiscoveries([sized(60)], sources)).toHaveLength(1);
+ expect(parseDiscoveries([sized(200)], sources)).toHaveLength(1);
+ expect(parseDiscoveries([sized(201)], sources)).toEqual([]);
+});
 it('accepts complete teaching prose with an exercise and a sourced visual', () => {
  expect(parseLesson(lesson(), sources)?.discoveryId).toBe('d1');
 });
@@ -40,4 +47,12 @@ it('rejects missing sections, invented citations and broken graph relationships'
 it('requires real numerical coordinates and units for quantitative visuals', () => {
  const chart = lesson(); chart.visual.kind = 'quantitative';
  expect(parseLesson(chart, sources)).toBeNull();
+});
+it('accepts the lens and fit Jev adds, rejects a bad fit, and caps a study at 26 discoveries', () => {
+ expect(parseDiscoveries([{ ...discovery(), lens: 'Economics', fit: 0.8 }], sources)).toHaveLength(1);
+ expect(parseDiscoveries([{ ...discovery(), lens: 'Economics', fit: 1.5 }], sources)).toEqual([]);
+ expect(parseDiscoveries([{ ...discovery(), lens: 'Not a lens' }], sources)).toEqual([]);
+ const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...discovery(), id: `d${i}` }));
+ expect(parseDiscoveries(many(26), sources)).toHaveLength(26);
+ expect(parseDiscoveries(many(27), sources)).toEqual([]);
 });

@@ -2,10 +2,13 @@ import { HISTORY_TOPICS, historyTopicLabel } from './history-topics';
 import type { Category } from './study-items';
 import type { IconName } from './ui/icons';
 
-/** Use the same history lenses as evidence selection; an unknown lens stays general. */
-export function studyPresentation(category: Category, text: string): { label: string; icon: IconName } {
+/**
+ * Use the lens Jev filed a history result under (story 9). Results stored before that check fall back to
+ * keyword matching; an unknown lens stays general.
+ */
+export function studyPresentation(category: Category, text: string, lens?: string | null): { label: string; icon: IconName } {
 	if (category === 'history') {
-		const topic = HISTORY_TOPICS.find(topic => topic.label === historyTopicLabel(text));
+		const topic = HISTORY_TOPICS.find(topic => topic.label === (lens ?? historyTopicLabel(text)));
 		return topic ? { label: topic.label, icon: topic.icon } : { label: 'Biblical history', icon: 'landmark' };
 	}
 	const presentations = {

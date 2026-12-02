@@ -3,7 +3,8 @@ const limits = vi.hoisted(() => ({ allowStudy: vi.fn(), allowDiscovery: vi.fn(),
 vi.mock('./limits.js', () => limits);
 vi.mock('#lib/redis.js', () => ({ redis: null }));
 vi.mock('$app/env/private', () => ({ CHEAPERINFERENCE_API_KEY: '', OPENAI_API_KEY: '' }));
-import { POST } from '../../../routes/api/study/+server';
+import { config, POST } from '../../../routes/api/study/+server';
+import { STUDY_RUN_MS } from './lens-research';
 const input = { passage: { book: 42, chapter: 3, firstVerse: 16, lastVerse: 16 }, mode: 'open', style: 'standard' };
 const send = (body: unknown = input, headers: Record<string, string> = {}) => {
  const url = new URL('https://private.example/api/study');
@@ -15,11 +16,14 @@ beforeEach(() => {
  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('provider private details')));
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+it('lets a full study run finish before the platform stops the function [story 13 AC-12]', () => {
+ expect(config.maxDuration * 1000).toBeGreaterThan(STUDY_RUN_MS);
+});
 describe('study endpoint failures', () => {
  it('returns local evidence and explicit disabled search states', async () => {
   const response = await send(); const body = await response.json();
   expect(response.status).toBe(200); expect(body.sources.length).toBeGreaterThan(0);
-  expect(body.discovery).toEqual({ sources: 'disabled', testimonials: 'disabled', papers: 'disabled', videos: 'disabled' });
+  expect(body.discovery).toEqual({ sources: 'disabled', testimonials: 'disabled', papers: 'disabled', videos: 'disabled', history: 'complete' });
  });
  it('distinguishes upstream failures from zero results without exposing diagnostics', async () => {
   vi.stubEnv('EXA_API_KEY', 'test-key'); limits.allowDiscovery.mockResolvedValue('allowed');
@@ -45,6 +49,12 @@ describe('study endpoint failures', () => {
   expect((await send({ ...input, passage: { ...input.passage, lastVerse: 999 } })).status).toBe(400);
   expect((await send(input, { origin: 'https://other.example' })).status).toBe(403);
  });
+});
+
+it('keeps a collected historical record hidden until Jev checks it [story 9]', async () => {
+ const body = await (await send({ ...input, passage: { book: 11, chapter: 18, firstVerse: 13, lastVerse: 16 } })).json();
+ const record = body.sources.find((source: { id: string }) => source.id === 'met:321775');
+ expect(record).toHaveProperty('lens', null);
 });
 
 it('returns source-only results without contacting AI when the budget denies inference', async () => {

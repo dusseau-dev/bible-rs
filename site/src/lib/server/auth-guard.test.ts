@@ -38,3 +38,20 @@ it('fails closed on Redis outage and missing auth configuration', async () => {
 	expect((await handle({ event, resolve } as unknown as Parameters<typeof handle>[0])).status).toBe(503);
 	expect(resolve).not.toHaveBeenCalled(); auth.ready = true;
 });
+
+it('lets the Jev check route authenticate itself while every other API path still needs a session', async () => {
+	auth.session.mockResolvedValue(null);
+	const call = async (path: string) => {
+		const url = new URL(`https://private.example${path}`);
+		const event = { url, request: new Request(url), cookies: { get: () => undefined }, locals: {} };
+		const resolve = vi.fn(async () => new Response('route'));
+		const response = await handle({ event, resolve } as unknown as Parameters<typeof handle>[0]);
+		return { response, resolve };
+	};
+	const open = await call('/api/study/jev');
+	expect(open.resolve).toHaveBeenCalledTimes(1); expect(open.response.status).toBe(200);
+	for (const path of ['/api/study', '/api/study/jev/extra', '/api/study/lesson']) {
+		const { response, resolve } = await call(path);
+		expect(response.status).toBe(401); expect(resolve).not.toHaveBeenCalled();
+	}
+});

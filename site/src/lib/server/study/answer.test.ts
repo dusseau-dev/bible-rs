@@ -101,7 +101,7 @@ describe('generated claim validation', () => {
 		expect(request.max_tokens).toBe(4000);
 		expect(request.response_format).toEqual({ type: 'json_object' });
 		expect(request.messages[0].content).toContain('Return a JSON object');
-		for (const focus of ['land, climate, water', 'money, and taxation', 'relations between states', 'everyday life', 'education, and art', 'transport, communication'])
+		for (const focus of ['land, climate, water', 'money or taxation', 'how politics and power shaped the passage', 'everyday life', 'education and art', 'infrastructure implications'])
 			expect(request.messages[0].content).toContain(focus);
 		expect(mock.mock.calls[0][1].headers.authorization).toBe('Bearer ci_live_test');
 	});

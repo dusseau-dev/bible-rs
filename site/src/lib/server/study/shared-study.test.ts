@@ -19,15 +19,19 @@ const store = vi.hoisted(() => {
 vi.mock('#lib/redis.js', () => ({ get redis() { return store.redis; } }));
 vi.mock('$app/env/private', () => ({ CHEAPERINFERENCE_API_KEY: 'fixture-server-key', OPENAI_API_KEY: '' }));
 vi.mock('./limits.js', () => ({ allowStudy: vi.fn(async () => 'allowed'), allowDiscovery: vi.fn(async () => 'disabled'), allowVideoRefresh: vi.fn(async () => false) }));
-vi.mock('./research-packet.js', () => ({ collectResearch: vi.fn() }));
+vi.mock('./research-packet.js', async (actual) => ({ ...await actual<typeof import('./research-packet.js')>(), collectResearch: vi.fn(), boundPacket: (packet: unknown) => packet }));
 vi.mock('./discoveries.js', () => ({ selectDiscoveries: vi.fn() }));
-vi.mock('./lesson-store.js', () => ({ savePacket: vi.fn() }));
+vi.mock('./lens-research.js', async (actual) => ({ ...await actual<typeof import('./lens-research.js')>(), researchLenses: vi.fn(async () => ({ discoveries: [], documents: [], historyChecked: true, failed: false })), rankDiscoveries: (items: unknown) => items }));
+vi.mock('./history-check.js', () => ({ checkHistory: vi.fn(async () => true), hideUnchecked: vi.fn() }));
+vi.mock('./lesson-store.js', () => ({ savePacket: vi.fn(), PROMPT_VERSION: 'test' }));
 vi.mock('./answer.js', () => ({ generateStudy: vi.fn() }));
 import { collectResearch } from './research-packet.js';
 import { selectDiscoveries } from './discoveries.js';
 import { savePacket } from './lesson-store.js';
 import { generateStudy } from './answer.js';
 import { allowStudy } from './limits.js';
+import { checkHistory } from './history-check.js';
+import { researchLenses } from './lens-research.js';
 import { POST } from '../../../routes/api/study/+server';
 import { fixturePacket, fixtureDiscovery } from './discovery-fixtures';
 import { KEEP_SECONDS, PARTIAL_SECONDS, sharedKey } from './shared.js';
@@ -68,6 +72,13 @@ it('stores a complete study for 30 days and serves it to another reader without 
 
 it('keeps a study with a failed search for only an hour [story 2 AC-4]', async () => {
 	vi.mocked(collectResearch).mockRejectedValueOnce(new Error('provider down'));
+	await send();
+	expect(stored()?.ex).toBe(PARTIAL_SECONDS);
+	expect(stored()?.value.complete).toBe(false);
+});
+
+it('keeps a study for only an hour when a lens search failed [story 13 AC-11]', async () => {
+	vi.mocked(researchLenses).mockResolvedValueOnce({ discoveries: [], documents: [], historyChecked: true, failed: true });
 	await send();
 	expect(stored()?.ex).toBe(PARTIAL_SECONDS);
 	expect(stored()?.value.complete).toBe(false);
@@ -157,4 +168,45 @@ it('streams a stored study as a single finished event [story 3]', async () => {
 	await send();
 	const events = (await (await send({ stream: true })).text()).trim().split('\n').map(line => JSON.parse(line) as StudyStreamEvent);
 	expect(events.map(e => e.type)).toEqual(['done']);
+});
+
+it('ignores a study stored under an older cache version and runs it again [story 13 cache version]', async () => {
+	expect(key).toContain(':2:');
+	store.data.set(key.replace(':2:', ':1:'), { value: { result: { sources: [] }, packet: null, discoveries: [], cachedAt: Date.now(), complete: true } });
+	const result = await (await send()).json() as StudyResult;
+	expect(collectResearch).toHaveBeenCalledOnce();
+	expect(result.discoveries?.items).toHaveLength(1);
+});
+
+it('retries a failed History check after 30 minutes, not sooner [story 9 AC-7, D6]', async () => {
+	await send();
+	const entry = stored()!;
+	entry.value.complete = false;
+	entry.value.cachedAt -= 1_000;
+	entry.value.result.discovery = { ...entry.value.result.discovery!, history: 'failed' };
+	vi.clearAllMocks();
+	await send({ refresh: true });
+	expect(collectResearch).not.toHaveBeenCalled();
+	stored()!.value.cachedAt -= 31 * 60_000;
+	for (const k of [...store.data.keys()]) if (k !== key) store.data.delete(k);
+	vi.clearAllMocks();
+	await send({ refresh: true });
+	expect(collectResearch).toHaveBeenCalledOnce();
+});
+
+it('checks History on the records research collected [story 9, D6]', async () => {
+	const packet = fixturePacket();
+	packet.documents.push({ ...packet.documents[0], source: { ...packet.documents[0].source, id: 'met:321775', kind: 'historical_record' }, originalWork: 'met:321775' });
+	vi.mocked(collectResearch).mockResolvedValueOnce(packet);
+	let checked: string[] = [];
+	vi.mocked(checkHistory).mockImplementationOnce(async result => { checked = result.sources.map(source => source.id); return true; });
+	await send();
+	expect(checked).toContain('met:321775');
+});
+
+it('records the History status as failed when the Jev history check fails [story 9 AC-7]', async () => {
+	vi.mocked(checkHistory).mockResolvedValueOnce(false);
+	await send();
+	expect(stored()?.value.result.discovery?.history).toBe('failed');
+	expect(stored()?.value.complete).toBe(false);
 });

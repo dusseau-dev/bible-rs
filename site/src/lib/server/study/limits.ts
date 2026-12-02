@@ -6,8 +6,10 @@ import { RateLimiter } from '#lib/server/nlt.js';
 const lessonStatus = redis && new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(60, '1 m'), prefix: 'bible:study:lesson-status' });
 const local = new RateLimiter([{ max: 6, per: 60_000 }, { max: 60, per: 86_400_000 }]);
 const perReader = redis && new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(60, '1 d'), prefix: 'bible:study:reader' });
-const aiGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(60, '1 d'), prefix: 'bible:study:ai-total' });
-const aiBurst = redis && new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(6, '1 m'), prefix: 'bible:study:ai-burst' });
+// Lens research (story 13) makes up to 35 calls for a new passage, against about 4 before. These keep roughly
+// the same number of new passages per day (about 15) and let one passage's lenses run at once.
+const aiGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(450, '1 d'), prefix: 'bible:study:ai-total' });
+const aiBurst = redis && new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(40, '1 m'), prefix: 'bible:study:ai-burst' });
 const discoveryReader = redis && new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 d'), prefix: 'bible:study:discovery' });
 const discoveryGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(100, '1 d'), prefix: 'bible:study:discovery-total' });
 const videoGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(200, '1 d'), prefix: 'bible:study:video-total' });
@@ -15,6 +17,9 @@ const videoSearchReader = redis && new Ratelimit({ redis, limiter: Ratelimit.sli
 const videoSearchGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(40, '1 d'), prefix: 'bible:study:video-search-total' });
 const paperReader = redis && new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 d'), prefix: 'bible:study:paper-reader' });
 const paperGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(300, '1 d'), prefix: 'bible:study:paper-total' });
+const lensSearchGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(600, '1 d'), prefix: 'bible:study:lens-search-total' });
+// Owner Jev route: a leaked token must not spend Jev without limit.
+const jevCheckGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(200, '1 d'), prefix: 'bible:study:jev-check' });
 
 function identifier(address: string): string {
 	const day = new Date().toISOString().slice(0, 10);
@@ -86,6 +91,15 @@ export async function allowPaperSearch(address: string): Promise<LimitDecision> 
 		return decision(await paperGlobal.limit('all'));
 	} catch { return 'failed'; }
 }
+
+/** Lens research Exa searches (story 13): a global daily cap. The reader already holds a discovery grant. */
+async function allowGlobal(limiter: typeof lensSearchGlobal): Promise<LimitDecision> {
+	if (!limiter) return 'disabled';
+	try { return decision(await limiter.limit('all')); } catch { return 'failed'; }
+}
+
+export const allowLensSearch = () => allowGlobal(lensSearchGlobal);
+export const allowJevCheck = () => allowGlobal(jevCheckGlobal);
 
 /** Status polling has its own durable limit and never spends a generation grant. */
 export async function allowLessonStatus(owner: string): Promise<LimitDecision> {

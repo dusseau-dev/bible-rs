@@ -1,6 +1,9 @@
 import Ajv from 'ajv';
 import type { Discovery, EvidenceUnit, Lesson } from '#lib/read/discoveries.js';
+import { HISTORY_LENSES } from '#lib/read/history-topics.js';
 
+/** The evidence review judges an inference by its premises, so the "how this changes the reading" payoff must be labelled as one. */
+export const PAYOFF_BASIS = 'Set basis "inference" on a payoff that says how the evidence changes reading the passage, unless a document states that reading.';
 const str = { type: 'string', minLength: 1, maxLength: 8000 };
 const nullableString = { type: ['string', 'null'], maxLength: 500 };
 const number = { type: ['number', 'null'] };
@@ -25,21 +28,27 @@ export const lessonSchema = object({ discoveryId: str,
  visual: visualSchema, images: list(imageSchema, 0, 3)
 });
 const ajv = new Ajv({ strict: true, allowUnionTypes: true });
-const validDiscoveries = ajv.compile(list(discoverySchema, 0, 5));
+/** What the server stores: a generated discovery plus the lens and fit Jev added (both optional). */
+const storedDiscoverySchema = { ...discoverySchema, properties: { ...discoverySchema.properties, lens: choice(...HISTORY_LENSES), fit: { type: 'number', minimum: 0, maximum: 1 } } };
+/** Up to 5 from the general pass plus up to 3 per lens from lens research (story 13). */
+export const MAX_DISCOVERIES = 5 + 7 * 3;
+const validDiscoveries = ajv.compile(list(storedDiscoverySchema, 0, MAX_DISCOVERIES));
 const validLesson = ajv.compile(lessonSchema);
 export const wordCount = (text: string) => text.trim().match(/\S+/gu)?.length ?? 0;
+/** Accepted card length (explanation plus payoff). Prompts ask for 80-120 words, but the AI often overshoots, so the owner accepts up to 200 (2026-12-02). */
+export const CARD_WORDS = { min: 60, max: 200 } as const;
 export const discoveryUnits = (d: Discovery): EvidenceUnit[] => [d.title, ...d.explanation, d.payoff];
 export const lessonUnits = (l: Lesson): EvidenceUnit[] => [...l.sections.flatMap(s => s.units), ...l.visual.nodes.map(n => n.label), ...l.visual.edges.map(e => e.label), l.visual.explanation, ...l.images.map(i => i.caption)];
 function unitsValid(units: EvidenceUnit[], known: Set<string>): boolean {
  return new Set(units.map(u => u.id)).size === units.length && units.every(u => u.text.trim() && new Set(u.sourceIds).size === u.sourceIds.length && u.sourceIds.every(id => known.has(id)));
 }
+/** Schema-valid with unique ids. A list that fails this is a malformed answer, not an empty one. */
+export const wellFormedDiscoveries = (raw: unknown): raw is Discovery[] => validDiscoveries(raw) && new Set((raw as Discovery[]).map(i => i.id)).size === (raw as Discovery[]).length;
 export function parseDiscoveries(raw: unknown, known: Set<string>): Discovery[] {
- if (!validDiscoveries(raw)) return [];
- const items = raw as Discovery[];
- if (new Set(items.map(i => i.id)).size !== items.length) return [];
- return items.filter(d => {
+ if (!wellFormedDiscoveries(raw)) return [];
+ return raw.filter(d => {
   const count = wordCount([...d.explanation, d.payoff].map(u => u.text).join(' '));
-  return d.title.text.length <= 150 && count >= 80 && count <= 120 && unitsValid(discoveryUnits(d), known);
+  return d.title.text.length <= 150 && count >= CARD_WORDS.min && count <= CARD_WORDS.max && unitsValid(discoveryUnits(d), known);
  });
 }
 export function parseLesson(raw: unknown, known: Set<string>): Lesson | null {

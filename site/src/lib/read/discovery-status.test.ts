@@ -24,6 +24,13 @@ it('does not describe a disabled or failed search as a completed empty search', 
 	expect(discoveryNotices(r, 'videos')).toEqual([]);
 	expect(emptyCategory(r, 'videos')).toContain('matched');
 });
+it('shows the approved History badge when Jev could not check history, on History and All only [story 9 AC-6]', () => {
+	const r = { discovery: { sources: 'complete', papers: 'complete', testimonials: 'complete', videos: 'complete', history: 'failed' } } as StudyResult;
+	expect(discoveryBadges(r, 'history').map(b => [b.label, b.sentence, b.icon, b.tone])).toEqual([['History unavailable', 'History notes could not be checked. Try again later.', 'warning', 'error']]);
+	expect(discoveryBadges(r, 'all').map(b => b.label)).toEqual(['History unavailable']);
+	expect(discoveryBadges(r, 'videos')).toEqual([]);
+	expect(discoveryBadges({ discovery: { ...r.discovery!, history: 'complete' } } as StudyResult, 'history')).toEqual([]);
+});
 it('shows unavailable paper discovery alongside existing Academic notes', () => {
 	const r = { discovery: { sources: 'complete', papers: 'disabled', videos: 'failed' } } as StudyResult;
 	expect(discoveryNotices(r, 'academic')).toEqual(['Paper search is not enabled.']);

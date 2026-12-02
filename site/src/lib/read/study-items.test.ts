@@ -24,6 +24,16 @@ describe('study note presentation', () => {
   const items = itemsFrom(result({ sources: [source, { ...source, id: 'direct', scope: 'direct' }], claims: [{ layer: 'language', text: 'Mixed claim', sourceIds: ['direct', 'note'], tradition: null }] }));
   expect(items.find(i => i.text === 'Mixed claim')?.scope).toBe('related');
  });
+ it('files checked history under its Jev lens, hides records Jev dropped, and ranks by fit within a scope [story 9 AC-2, AC-3, AC-4]', () => {
+  const record = (id: string, excerpt: string, changes: Partial<StudySource>) => ({ ...source, id, kind: 'historical_record' as const, excerpt, ...changes });
+  const items = itemsFrom(result({ sources: [
+   record('weak', 'A weak record.', { scope: 'context', lens: 'Society', fit: 0.3 }),
+   record('dropped', 'A dropped record.', { scope: 'direct', lens: null }),
+   record('strong', 'A strong record.', { scope: 'context', lens: 'Economics', fit: 0.9 }),
+   record('direct', 'A direct record.', { scope: 'direct', lens: 'Society', fit: 0.25 })
+  ] }));
+  expect(items.filter(i => i.category === 'history').map(i => [i.text, i.kind])).toEqual([['A direct record.', 'Society'], ['A strong record.', 'Economics'], ['A weak record.', 'Society']]);
+ });
  it('keeps explicit historical records in History and deduplicates source links', () => {
   const items = itemsFrom(result({ sources: [source, { ...source, id: 'record', kind: 'historical_record', excerpt: 'A historical artifact.' }], claims: [{ layer: 'language', text: 'Word meaning', sourceIds: ['note', 'note'], tradition: null }] }));
   expect(items.find(i => i.text === 'A historical artifact.')?.category).toBe('history');

@@ -6,10 +6,14 @@ import type { DiscoveryResult, StudyGroup, StudyPassage, StudyRequest, StudyResu
 import type { Discovery } from '#lib/read/discoveries.js';
 import { generateStudy } from '#lib/server/study/answer.js';
 import { localEvidence, passageFrom, passageLabel, passageVideos, verifiedPassageVideos } from '#lib/server/study/evidence.js';
-import { allowDiscovery, allowStudy, allowVideoRefresh } from '#lib/server/study/limits.js';
-import { collectResearch, type ResearchPacket } from '#lib/server/study/research-packet.js';
+import { allowDiscovery, allowPaperSearch, allowStudy, allowVideoRefresh } from '#lib/server/study/limits.js';
+import { boundPacket, collectResearch, scriptureIds, type ResearchDocument, type ResearchPacket } from '#lib/server/study/research-packet.js';
 import { selectDiscoveries } from '#lib/server/study/discoveries.js';
-import { savePacket } from '#lib/server/study/lesson-store.js';
+import { discoveryUnits } from '#lib/server/study/discovery-schema.js';
+import { checkHistory, hideUnchecked } from '#lib/server/study/history-check.js';
+import { capPerLens, rankDiscoveries, researchLenses, STUDY_RUN_MS, type LensOutcome } from '#lib/server/study/lens-research.js';
+import { PROMPT_VERSION, savePacket } from '#lib/server/study/lesson-store.js';
+import { searchFailed } from '#lib/server/study/search-log.js';
 import { discover } from '#lib/server/study/research.js';
 import { buildGuide } from '#lib/server/study/guide.js';
 import { discoverTestimonials, mergeTestimonials, reviewedTestimonials } from '#lib/server/study/community.js';
@@ -19,7 +23,10 @@ import { discoverShorts } from '#lib/server/study/shorts.js';
 import { claimShared, isComplete, isStale, readShared, refreshAfter, refreshLockSeconds, releaseShared, sharedKey, writeShared, type SharedStudy } from '#lib/server/study/shared.js';
 
 export const prerender = false;
-export const config = { maxDuration: 90 };
+// Vercel reads this literal at build time; it must exceed STUDY_RUN_MS (tested in endpoint.test.ts).
+export const config = { maxDuration: 180 };
+/** A run's lease outlives the function, so a second reader never starts a duplicate. */
+const RUN_LEASE_SECONDS = config.maxDuration + 5;
 
 const headers = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' };
 const fail = (status: number, error: string) => json({ error }, { status, headers });
@@ -57,8 +64,9 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 	const refreshVideo = youtubeKey && reviewedVideos.length > 0 && await allowVideoRefresh();
 	const exaKey = process.env.EXA_API_KEY?.trim();
 	const exaPermission = exaKey ? await allowDiscovery(client) : 'disabled';
+	const openAlexKey = process.env.OPENALEX_API_KEY?.trim();
 	const searchExa = exaPermission === 'allowed';
-	const discovery: NonNullable<StudyResult['discovery']> = { sources: 'failed', testimonials: 'failed', papers: 'failed', videos: 'failed' };
+	const discovery: NonNullable<StudyResult['discovery']> = { sources: 'failed', testimonials: 'failed', papers: 'failed', videos: 'failed', history: 'complete' };
 	const result: StudyResult = {
 		discovery,
 		reference: passageLabel(passage),
@@ -74,8 +82,20 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 		answer: null
 	};
 	const pending = new Set<StudyGroup>(open ? ['discoveries', 'testimonials', 'papers', 'videos'] : []);
-	const report = (group: StudyGroup) => { pending.delete(group); onProgress?.(result, [...pending]); };
-	onProgress?.(result, [...pending]);
+	const progress = () => onProgress?.(result, [...pending]);
+	const report = (group: StudyGroup) => { pending.delete(group); progress(); };
+	// History results stay hidden until Jev has checked them (story 9).
+	hideUnchecked(result);
+	progress();
+	let historyChecked = true;
+	const addSources = (documents: ResearchDocument[]) => {
+		const known = new Set(result.sources.map(source => source.id));
+		// A collected historical record has no lens yet, so it stays hidden like the ones Jev has not checked (story 9).
+		result.sources.push(...documents.filter(d => !known.has(d.source.id)).map(d => ({
+			...d.source, excerpt: d.source.excerpt.slice(0, 600),
+			...(d.source.kind === 'historical_record' && d.source.lens === undefined ? { lens: null } : {})
+		})));
+	};
 
 	const serverAiKey = CHEAPERINFERENCE_API_KEY?.trim() || OPENAI_API_KEY?.trim() || undefined;
 	const aiKey = serverAiKey || input.aiKey?.trim() || input.openaiKey?.trim();
@@ -95,17 +115,41 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 		(exaKey ? discoverTestimonials(passage, local.passageText, exaKey, exaPermission, serverAiKey) : Promise.resolve<DiscoveryResult<StudyTestimonial>>({ items: [], status: 'disabled' }))
 			.then((community) => { result.testimonials = mergeTestimonials(result.testimonials, community.items); discovery.testimonials = community.status; }, () => {})
 			.then(() => report('testimonials')),
-		passagePapers(passage, process.env.OPENALEX_API_KEY?.trim(), client)
+		passagePapers(passage, openAlexKey, client)
 			.then((papers) => { result.papers = papers.items; discovery.papers = papers.status; }, () => {})
 			.then(() => report('papers'))
 	];
 	if (open) tasks.push((async () => {
 		try {
-			packet = await collectResearch(passage, local.sources, client, exaKey, signal);
-			discovery.sources = packet.research.scholarship;
-			const known = new Set(result.sources.map(source => source.id));
-			result.sources.push(...packet.documents.filter(d => !known.has(d.source.id)).map(d => ({ ...d.source, excerpt: d.source.excerpt.slice(0, 600) })));
-			discoveries = aiKey ? await selectDiscoveries(packet, aiKey, AbortSignal.any([signal, AbortSignal.timeout(50_000)])) : [];
+			const collected = await collectResearch(passage, local.sources, client, exaKey, signal);
+			discovery.sources = collected.research.scholarship;
+			addSources(collected.documents);
+			if (aiKey) {
+				// Lens research covers History and Academia (story 13); the general pass keeps Related and Reflection.
+				const general: Discovery[] = [], lensFound: Discovery[] = [];
+				const show = () => {
+					result.discoveries = { packetId: null, items: rankDiscoveries([...general, ...capPerLens(lensFound)], result.sources), evidenceVersion: collected.evidenceVersion, promptVersion: PROMPT_VERSION, research: collected.research };
+					progress();
+				};
+				// Checked before either task starts: awaiting it inside the list would leave an early rejection unhandled.
+				const paperKey = openAlexKey && await allowPaperSearch(client) === 'allowed' ? openAlexKey : undefined;
+				const [selected, lenses] = await Promise.allSettled([
+					selectDiscoveries(collected, aiKey, AbortSignal.any([signal, AbortSignal.timeout(50_000)]), ['related', 'reflection']).then(items => { general.push(...items); show(); return items; }),
+					researchLenses({
+						packet: collected, passage: { reference: result.reference, text: result.passageText, context: result.contextText },
+						aiKey, exaKey: searchExa ? exaKey : undefined, signal,
+						openAlexKey: paperKey
+					}, found => { addSources(found.documents); lensFound.push(...found.discoveries); show(); })
+				]);
+				if (selected.status === 'rejected') { searchFailed('discoveries', selected.reason); transient = true; }
+				if (lenses.status === 'rejected') { searchFailed('lens-plan', lenses.reason); transient = true; }
+				const lens: LensOutcome = lenses.status === 'fulfilled' ? lenses.value : { discoveries: [], documents: [], historyChecked: false, failed: true };
+				historyChecked &&= lens.historyChecked;
+				transient ||= lens.failed;
+				discoveries = rankDiscoveries([...general, ...lens.discoveries], result.sources);
+				const citedIds = new Set(discoveries.flatMap(d => discoveryUnits(d).flatMap(u => u.sourceIds)));
+				packet = boundPacket({ ...collected, documents: [...lens.documents, ...collected.documents] }, new Set([...citedIds, ...scriptureIds(collected)]));
+			} else packet = collected;
 			result.discoveries = await saveFor(owner, packet, discoveries);
 			if (!discoveries.length) result.message = aiKey
 				? 'No discoveries could be verified from the available evidence. Source excerpts are still available.'
@@ -120,7 +164,12 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 		.then((research) => { result.sources.push(...research.items); discovery.sources = research.status; }, () => {}));
 	await Promise.all(tasks);
 
-	if (open) return { result, packet, discoveries, transient };
+	if (open) {
+		// Checked after collection, so collected records get a lens or are dropped (story 9).
+		historyChecked &&= await checkHistory(result, signal);
+		discovery.history = historyChecked ? 'complete' : 'failed';
+		return { result, packet, discoveries, transient };
+	}
 	if (aiKey) {
 		try {
 			const generated = await generateStudy({
@@ -144,6 +193,7 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 			? 'Answers are unavailable right now. Try again later.'
 			: 'AI explanations are unavailable right now. Sources and language data are still available.';
 	}
+	discovery.history = await checkHistory(result, signal) ? 'complete' : 'failed';
 	return { result, packet, discoveries, transient };
 }
 
@@ -187,7 +237,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, loc
 	}
 
 	// Readers asking for the same new passage at once share one run.
-	let lease = key && !stored ? await claimShared(key, 'run', 80) : null;
+	let lease = key && !stored ? await claimShared(key, 'run', RUN_LEASE_SECONDS) : null;
 	if (key && !stored && !lease) cache = 'wait';
 	if (lease) {
 		// Another run may have finished between the first look and taking the lease.
@@ -222,7 +272,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, loc
 	}
 
 	// A shared run finishes even if this reader leaves, so the next reader finds it ready.
-	const signal = open ? AbortSignal.timeout(75_000) : AbortSignal.any([request.signal, AbortSignal.timeout(75_000)]);
+	const signal = open ? AbortSignal.timeout(STUDY_RUN_MS) : AbortSignal.any([request.signal, AbortSignal.timeout(STUDY_RUN_MS)]);
 	const execute = async (onProgress?: Progress): Promise<StudyResult> => {
 		try {
 			const run = await runStudy(passage, input, local, client, owner, signal, onProgress);
@@ -241,12 +291,12 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, loc
 		}
 	};
 	const wait = async (onProgress?: Progress): Promise<StudyResult> => {
-		const until = Date.now() + 75_000;
+		const until = Date.now() + STUDY_RUN_MS;
 		while (Date.now() < until) {
 			await new Promise((resolve) => setTimeout(resolve, 750));
 			const found = await readShared(key!);
 			if (found) return served(found, owner);
-			lease = await claimShared(key!, 'run', 80);
+			lease = await claimShared(key!, 'run', RUN_LEASE_SECONDS);
 			if (lease) {
 				try { await permit(); } catch (cause) { await releaseShared(key!, 'run', lease); lease = null; throw cause; }
 				return execute(onProgress);

@@ -90,7 +90,7 @@
  {#each visible as discovery (discovery.id)}
   {#if cards && reactions}
    {@const text = [...discovery.explanation.map(unit => unit.text), discovery.payoff.text].join(' ')}
-   {@const presentation = studyPresentation(discovery.category, `${discovery.title.text} ${text}`)}
+   {@const presentation = studyPresentation(discovery.category, `${discovery.title.text} ${text}`, discovery.lens)}
    {@const source = sources.find(source => discovery.title.sourceIds.includes(source.id))}
    {@const scopes = [discovery.title, ...discovery.explanation, discovery.payoff].flatMap(unit => unit.sourceIds).map(id => sources.find(source => source.id === id)?.scope ?? 'related')}
    <div data-card class:arrive={arrived?.has(discovery.id)} style:--i={arrived?.get(discovery.id)} use:reveal={{ key: discovery.id, seen: seen ?? revealed }}>

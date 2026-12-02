@@ -1,20 +1,24 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('$app/env/private', () => ({ CHEAPERINFERENCE_API_KEY: 'fixture-server-key', OPENAI_API_KEY: '' }));
 vi.mock('#lib/redis.js', () => ({ redis: null }));
-vi.mock('./limits.js', () => ({ allowStudy: vi.fn(async () => 'allowed'), allowDiscovery: vi.fn(async () => 'disabled'), allowVideoRefresh: vi.fn(async () => false) }));
-vi.mock('./research-packet.js', () => ({ collectResearch: vi.fn() }));
+vi.mock('./limits.js', () => ({ allowStudy: vi.fn(async () => 'allowed'), allowDiscovery: vi.fn(async () => 'disabled'), allowVideoRefresh: vi.fn(async () => false), allowPaperSearch: vi.fn(async () => 'disabled') }));
+vi.mock('./research-packet.js', async (actual) => ({ ...await actual<typeof import('./research-packet.js')>(), collectResearch: vi.fn(), boundPacket: vi.fn((packet: unknown) => packet) }));
 vi.mock('./discoveries.js', () => ({ selectDiscoveries: vi.fn() }));
-vi.mock('./lesson-store.js', () => ({ savePacket: vi.fn() }));
+vi.mock('./lens-research.js', async (actual) => ({ ...await actual<typeof import('./lens-research.js')>(), researchLenses: vi.fn(async () => ({ discoveries: [], documents: [], historyChecked: true, failed: false })), rankDiscoveries: (items: unknown) => items }));
+vi.mock('./history-check.js', () => ({ checkHistory: vi.fn(async () => true), hideUnchecked: vi.fn() }));
+vi.mock('./lesson-store.js', () => ({ savePacket: vi.fn(), PROMPT_VERSION: 'test' }));
 vi.mock('./answer.js', () => ({ generateStudy: vi.fn() }));
-import { collectResearch } from './research-packet.js';
+import { boundPacket, collectResearch } from './research-packet.js';
 import { selectDiscoveries } from './discoveries.js';
 import { savePacket } from './lesson-store.js';
 import { generateStudy } from './answer.js';
+import { LENS_LIMITS, researchLenses } from './lens-research.js';
+import { allowPaperSearch } from './limits.js';
 import { POST } from '../../../routes/api/study/+server';
 import { fixturePacket, fixtureDiscovery } from './discovery-fixtures';
-const send = (mode: string) => {
+const send = (mode: string, extra: Record<string, unknown> = {}) => {
  const url = new URL('https://test.example/api/study');
- return POST({ url, locals: { ownerEmail: 'reader@example.test' }, getClientAddress: () => 'test', request: new Request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passage: fixturePacket().passage, mode, style: 'standard', ...(mode === 'ask' ? { question: 'What does this mean?' } : {}) }) }) } as Parameters<typeof POST>[0]) as Promise<Response>;
+ return POST({ url, locals: { ownerEmail: 'reader@example.test' }, getClientAddress: () => 'test', request: new Request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passage: fixturePacket().passage, mode, style: 'standard', ...(mode === 'ask' ? { question: 'What does this mean?' } : {}), ...extra }) }) } as Parameters<typeof POST>[0]) as Promise<Response>;
 };
 beforeEach(() => {
  vi.clearAllMocks(); for (const key of ['EXA_API_KEY', 'YOUTUBE_API_KEY', 'OPENALEX_API_KEY']) vi.stubEnv(key, '');
@@ -36,6 +40,44 @@ it('preserves Ask and source-only fallback when discovery review fails', async (
  const body = await (await send('open')).json(); expect(body.sources.length).toBeGreaterThan(0); expect(body.claims).toEqual([]);
  expect(body.message).toContain('Source excerpts'); expect(JSON.stringify(body)).not.toContain('private details');
  expect(generateStudy).toHaveBeenCalledOnce();
+});
+it('gives lens research the OpenAlex key only within the paper search quota', async () => {
+ vi.stubEnv('OPENALEX_API_KEY', 'oa-key');
+ vi.mocked(allowPaperSearch).mockResolvedValueOnce('rate_limited');
+ await send('open');
+ expect(vi.mocked(researchLenses).mock.calls[0][0].openAlexKey).toBeUndefined();
+ vi.mocked(allowPaperSearch).mockResolvedValueOnce('allowed');
+ await send('open');
+ expect(vi.mocked(researchLenses).mock.calls[1][0].openAlexKey).toBe('oa-key');
+});
+it('leaves no rejection unhandled when the general pass fails while the paper budget check is still running [pass 3]', async () => {
+ vi.stubEnv('OPENALEX_API_KEY', 'oa-key');
+ const unhandled: unknown[] = [], record = (reason: unknown) => unhandled.push(reason);
+ process.on('unhandledRejection', record);
+ try {
+  vi.mocked(allowPaperSearch).mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve('allowed'), 20)));
+  vi.mocked(selectDiscoveries).mockRejectedValueOnce(new Error('provider down'));
+  const response = await send('open');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(response.status).toBe(200);
+  expect((await response.json()).sources.length).toBeGreaterThan(0);
+  expect(vi.mocked(researchLenses).mock.calls[0][0].openAlexKey).toBe('oa-key');
+  expect(unhandled).toEqual([]);
+ } finally { process.off('unhandledRejection', record); }
+});
+it('caps each lens in streamed snapshots, not only in the finished study', async () => {
+ const cards = Array.from({ length: LENS_LIMITS.cardsPerLens + 2 }, (_, i) => ({ ...fixtureDiscovery(), id: `econ${i}`, category: 'history' as const, lens: 'Economics' as const, fit: i / 10 }));
+ vi.mocked(researchLenses).mockImplementationOnce(async (_input, onLens) => { onLens?.({ discoveries: cards, documents: [], failed: false } as unknown as Parameters<NonNullable<typeof onLens>>[0]); return { discoveries: cards.slice(-LENS_LIMITS.cardsPerLens), documents: [], historyChecked: true, failed: false }; });
+ const events = (await (await send('open', { stream: true })).text()).trim().split('\n').map(line => JSON.parse(line));
+ const snapshots = events.filter(e => e.type === 'progress' && e.result.discoveries);
+ expect(snapshots.length).toBeGreaterThan(0);
+ for (const s of snapshots) expect(s.result.discoveries.items.filter((d: { lens?: string }) => d.lens === 'Economics').length).toBeLessThanOrEqual(LENS_LIMITS.cardsPerLens);
+});
+it('keeps the passage scripture in the bounded packet even when no discovery cites it [final2]', async () => {
+ vi.mocked(selectDiscoveries).mockResolvedValueOnce([]);
+ await send('open');
+ const keep = vi.mocked(boundPacket).mock.calls[0][1];
+ expect(keep?.has('s1')).toBe(true);
 });
 it('retains validated previews without expansion when storage is unavailable', async () => {
  vi.mocked(savePacket).mockRejectedValueOnce(new Error('storage unavailable'));
