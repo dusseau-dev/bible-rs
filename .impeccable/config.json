@@ -20,6 +20,15 @@
         ],
         "createdAt": "2026-11-29T18:00:56.743Z",
         "reason": "Agent decision: this artifact recreates the existing Bible reader, whose controls use Inter; Scripture uses Literata. Preserve the product typography while evaluating navigation."
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "site/static/offline.html"
+        ],
+        "createdAt": "2026-12-02T18:02:51.775Z",
+        "reason": "agent triage: #fffdf7 is the app's --raised token (site/src/lib/read/tokens.css:188), shared with manifest, sign-in and session screens; predates this branch"
       }
     ]
   }
