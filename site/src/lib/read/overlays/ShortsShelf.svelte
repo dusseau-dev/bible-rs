@@ -31,5 +31,4 @@
 	.poster-button:active { scale:var(--press-scale); }
 	.poster-button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 	@media (max-width:600px) { ul { margin-inline:-20px; padding-inline:20px; scroll-padding-inline:20px; } }
-	@media (prefers-reduced-motion:reduce) { .poster-button { transition:none; } }
 </style>

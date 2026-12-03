@@ -47,5 +47,4 @@
 	.vertical-fallback { position:absolute; right:0; bottom:0; width:min(260px,calc(100vw - 32px)); padding:10px; border-radius:10px; background:var(--paper); z-index:4; }
 	.vertical-control .share-message { position:absolute; right:0; bottom:100%; width:min(260px,calc(100vw - 32px)); padding:8px; border-radius:8px; background:var(--paper); color:var(--ink); z-index:4; }
 	@media (hover:hover) and (pointer:fine) { button:hover { background:var(--fill); } }
-	@media (prefers-reduced-motion:reduce) { button { transition:none; } button:active { scale:1; } }
 </style>

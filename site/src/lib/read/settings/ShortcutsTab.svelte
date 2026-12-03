@@ -152,6 +152,17 @@
 		animation: blink 1s steps(1) infinite;
 	}
 
+	/* The reader is exempt from the site-wide Reduce Motion clamp (app.css), so the caret stops here. */
+	@media (prefers-reduced-motion: reduce) {
+		.recording::before {
+			animation: none;
+		}
+	}
+
+	:global(html[data-reduce-motion]) .recording::before {
+		animation: none;
+	}
+
 	@keyframes blink {
 		50% {
 			opacity: 0;

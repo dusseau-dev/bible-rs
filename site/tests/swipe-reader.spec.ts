@@ -399,19 +399,44 @@ test('the passage picker closes on a flick down its grip and settles back from a
 	expect(await picker.evaluate(el => el.style.translate)).toBe('');
 });
 
-test('Reduce Motion keeps a sheet\'s fade and drops its travel; a pressed control gives way to 0.97', async ({ page }) => {
-	await page.emulateMedia({ reducedMotion: 'reduce' });
-	await openSwipe(page);
-	const choose = page.getByRole('button', { name: 'Choose book and chapter' });
-	const box = (await choose.boundingBox())!;
+/** Holds the mouse down on `button` and returns its computed scale once the press has settled. */
+async function pressedScale(page: Page, name: string) {
+	const button = page.getByRole('button', { name });
+	const box = (await button.boundingBox())!;
 	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
 	await page.mouse.down();
-	await expect.poll(() => choose.evaluate(el => getComputedStyle(el).scale)).toBe('0.97');
+	await page.waitForTimeout(250);
+	const scale = await button.evaluate(el => getComputedStyle(el).scale);
 	await page.mouse.up();
+	return scale;
+}
+
+test('a pressed control gives way to 0.97', async ({ page }) => {
+	await openSwipe(page);
+	expect(await pressedScale(page, 'Choose book and chapter')).toBe('0.97');
+});
+
+test('Reduce Motion keeps a sheet\'s fade and drops its travel, the press shrink and the settle-back slide', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await openSwipe(page);
+	expect(await pressedScale(page, 'Choose book and chapter')).toBe('1');
 	const picker = page.locator('dialog.swipe-picker');
 	await expect(picker).toHaveAttribute('open', '');
 	const motion = await picker.evaluate(el => ({ property: getComputedStyle(el).transitionProperty, duration: getComputedStyle(el).transitionDuration }));
 	expect(motion).toEqual({ property: 'translate, opacity', duration: '0s, 0.2s' });
+
+	const grip = picker.locator('.picker-grip');
+	const box = (await grip.boundingBox())!;
+	const at = (type: string, dy: number) => grip.dispatchEvent(type, { pointerType: 'touch', pointerId: 12, isPrimary: true, button: 0, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 + dy, bubbles: true });
+	await at('pointerdown', 0);
+	await at('pointermove', 10);
+	await page.waitForTimeout(250);
+	await at('pointermove', 20);
+	await page.waitForTimeout(150);
+	await at('pointerup', 20);
+	// Snapped back in the same task, not slid over 240ms.
+	expect(await picker.evaluate(el => [el.style.translate, el.style.transition])).toEqual(['', '']);
+	await expect(picker).toHaveAttribute('open', '');
 });
 
 test('the study sheet closes on a flick down its header', async ({ page, isMobile }) => {
@@ -429,6 +454,20 @@ test('the study sheet closes on a flick down its header', async ({ page, isMobil
 	await at('pointermove', 100);
 	await at('pointerup', 100);
 	await expect(folio).toHaveCount(0);
+});
+
+test('the study header pans natively wherever it can\'t drag the sheet closed', async ({ page, isMobile }) => {
+	await page.route('**/api/study', route => route.fulfill({ json: historyStudy() }));
+	await openSwipe(page);
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	const header = page.getByRole('dialog', { name: 'Go deeper passage study' }).locator('.folio-header');
+	if (isMobile) {
+		await expect(header).toHaveAttribute('data-sheet-handle', '');
+		expect(await header.evaluate(el => getComputedStyle(el).touchAction)).toBe('none');
+		await header.getByRole('button', { name: 'Expand research' }).click();
+	}
+	await expect(header).not.toHaveAttribute('data-sheet-handle');
+	expect(await header.evaluate(el => getComputedStyle(el).touchAction)).toBe('auto');
 });
 
 test('Reduce Motion keeps the settings sheet\'s fade and drops its rise', async ({ page }) => {

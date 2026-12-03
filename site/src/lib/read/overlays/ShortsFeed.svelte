@@ -187,5 +187,4 @@
 		.rail-button:hover { background:var(--fill); }
 		.immersive .rail-button:hover { background:none; }
 	}
-	@media (prefers-reduced-motion:reduce) { .rail-button:active, .tap-layer:active .big-play { scale:1; } }
 </style>

@@ -19,7 +19,7 @@ As a studying pastor on my phone, I want the research cards to move responsively
 
 - **AC-1:** In the immersive study sheet, a card's top edge settles 12px below the top of the scroll area when scrolling stops near it (proximity snap). Cards taller than the scroll area scroll freely.
 - **AC-2:** Cards entering the visible area for the first time fade from opacity 0 and 12px lower to their place over 220ms with `cubic-bezier(0.2, 0, 0, 1)`. Each card animates once per opening.
-- **AC-3:** Pressing a card scales it to 0.98 within 100ms and back on release. Buttons inside cards keep their own 0.96 press scale.
+- **AC-3:** Pressing a card scales it to 0.98 within 100ms and back on release. Buttons inside cards keep their own 0.97 press scale. Under Reduce Motion neither shrinks.
 - **AC-4:** Swiping left or right on the card list moves to the next or previous category tab. The new list slides in from the swipe's direction over 240ms with the same curve, and the active tab updates.
 - **AC-5:** A horizontal swipe is recognized only when the horizontal distance is more than twice the vertical distance and at least 48px. Vertical scrolling is never interrupted.
 - **AC-6:** Each category keeps its own scroll position when switching, as now.
