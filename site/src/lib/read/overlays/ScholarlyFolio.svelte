@@ -5,6 +5,7 @@
 
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { getApp } from '../app.svelte';
 	import { categories, itemsFrom, studyCounts, type Category } from '../study-items';
 	import { discoveryBadges, emptyCategory } from '../discovery-status';
@@ -33,6 +34,9 @@
 	let categoryBar: HTMLDivElement;
 	let content: HTMLDivElement;
 	let expanded = $state(false);
+	/** Docked as a bottom sheet (the max-width:1240px layout) and not expanded: drag the header to close. */
+	const docked = new MediaQuery('(max-width: 1240px)');
+	const draggable = $derived(!expanded && docked.current);
 	const place = () => {
 		const key = studyKey(passage);
 		if (!places.has(key)) places.set(key, { filter: 'all', scroll: new Map() });
@@ -226,9 +230,9 @@
 	</div>
 {/snippet}
 
-<div bind:this={folio} {@attach dragToDismiss(close, () => !expanded && innerWidth <= 1240)} class="folio" class:immersive class:expanded class:tiktok={immersive && expanded && filter === 'videos' && videos.length > 0} role="dialog" aria-modal="false" aria-label="Go deeper passage study" tabindex="-1">
+<div bind:this={folio} {@attach dragToDismiss(close)} class="folio" class:immersive class:expanded class:tiktok={immersive && expanded && filter === 'videos' && videos.length > 0} role="dialog" aria-modal="false" aria-label="Go deeper passage study" tabindex="-1">
 	<p class="sr-only" role="status">{announcement}</p>
-	<header class="folio-header" data-sheet-handle>
+	<header class="folio-header" data-sheet-handle={draggable ? '' : undefined}>
 		{#if immersive}
 			<button type="button" class="icon-button" aria-label="Back to reading" onclick={close}><Icon name="chevron-left" size={20} /></button>
 			<div class="selected-passage">{#if !expanded}<blockquote>{#if quoteRuns.length}<ScriptureRuns runs={quoteRuns} highlights={quoteHighlights} redLetters={app.settings.typo.redLetters} />{:else}{selectedQuote ?? result?.passageText ?? ''}{/if}</blockquote>{/if}<h2>{reference || result?.reference || 'Passage study'}</h2></div>
@@ -410,7 +414,6 @@
 	.category-dock .active .count { opacity:.8; }
 	.category-dock .pending { width:5px; height:5px; margin:0 1px; background:currentColor; opacity:.45; }
 	@media (hover:hover) and (pointer:fine) { .category-dock .chips button:hover:not(.active) { background:var(--fill-strong); } }
-	@media (prefers-reduced-motion:reduce) { .category-dock .chips button:active { scale:1; } }
 	.folio.immersive.expanded { inset:0; width:100%; height:100dvh; max-height:none; border:0; border-radius:0; transform:none; }
 	.expanded .folio-header { padding-top:max(12px,env(safe-area-inset-top,0px)); align-items:center; }
 	.expanded .selected-passage h2 { color:var(--ink); font-size:14px; }
@@ -426,7 +429,6 @@
 	.tiktok .icon-button { color:#fff; filter:drop-shadow(0 1px 3px rgb(0 0 0 / .5)); }
 	.tiktok .icon-button:active { background:rgb(255 255 255 / .15); }
 	.tiktok .content.shorts { height:100%; }
-	@media (prefers-reduced-motion:reduce) { .folio :global(button) { transition:none; } }
 	.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 	/* Placeholder cards share StudyCard's shape so arriving cards replace them without a jump. */
 	.placeholders { padding-top:12px; }
@@ -446,7 +448,7 @@
 	.folio :global([data-card].arrive) { --rise:8px; --dur:200ms; transition-delay:calc(var(--i, 0) * 30ms), calc(var(--i, 0) * 30ms), 0s; }
 	.folio :global([data-card]:not(.revealed)) { opacity:0; translate:0 var(--rise); }
 	/* A pressed card gives way slightly; a pressed button inside keeps its own feedback. */
-	.immersive :global([data-card]:active:not(:has(button:active, a:active))) { scale:.98; }
+	.immersive :global([data-card]:active:not(:has(button:active, a:active))) { scale:max(.98, var(--press-scale)); }
 	.immersive .content { scroll-snap-type:y proximity; scroll-padding-top:12px; touch-action:pan-y; }
 	.immersive .content :global([data-card]) { scroll-snap-align:start; }
 	/* A category swipe moves the cards themselves (swipeMove), by transition so it can be interrupted. */
@@ -454,6 +456,6 @@
 	@keyframes -global-study-pulse { from { opacity:.5; } to { opacity:1; } }
 	@keyframes -global-study-count-in { from { opacity:0; } }
 	/* Reduce Motion stills the loading pulse; travel is already gone (--motion-travel), fades stay. */
-	@media (prefers-reduced-motion:reduce) { .placeholder { animation:none; } .immersive :global([data-card]:active) { scale:1; } }
+	@media (prefers-reduced-motion:reduce) { .placeholder { animation:none; } }
 	:global(html[data-reduce-motion]) .placeholder { animation:none; }
 </style>

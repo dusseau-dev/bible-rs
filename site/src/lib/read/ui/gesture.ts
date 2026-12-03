@@ -49,9 +49,11 @@ export function capture(node: Element, pointerId: number) {
  * Lets a bottom sheet be dragged down to close from its `[data-sheet-handle]` parts (the grip and
  * the header; controls inside them keep their taps). The sheet follows the first finger only, with
  * friction above its resting place, and closes on a flick or past a quarter of its height;
- * otherwise it settles back. `enabled` says when the sheet is docked at the bottom.
+ * otherwise it settles back (at once under Reduce Motion). A sheet that can't be dragged in its
+ * current state (expanded, or not docked at the bottom) leaves `data-sheet-handle` off, which also
+ * gives its header back to native panning (read.css).
  */
-export function dragToDismiss(onclose: () => void, enabled: () => boolean = () => true): Attachment<HTMLElement> {
+export function dragToDismiss(onclose: () => void): Attachment<HTMLElement> {
 	return (sheet) => {
 		let drag: { id: number; y: number; moved: boolean; speed: ReturnType<typeof velocity> } | null = null;
 		let settling = 0;
@@ -70,7 +72,7 @@ export function dragToDismiss(onclose: () => void, enabled: () => boolean = () =
 
 		function down(e: PointerEvent) {
 			const target = e.target as Element;
-			if (drag || !e.isPrimary || e.button !== 0 || !enabled()) return;
+			if (drag || !e.isPrimary || e.button !== 0) return;
 			if (!target.closest('[data-sheet-handle]') || target.closest('button, a, input, textarea, select')) return;
 			reset();
 			drag = { id: e.pointerId, y: e.clientY, moved: false, speed: velocity() };
@@ -106,8 +108,10 @@ export function dragToDismiss(onclose: () => void, enabled: () => boolean = () =
 				// Reduce Motion fades the sheet where it is instead of sliding it away.
 				const out = travel() ? { translate: `0 ${sheet.offsetHeight + 24}px` } : { translate: `0 ${Math.max(0, dy)}px`, opacity: '0' };
 				settle(out, 200, () => { onclose(); reset(); });
-			} else {
+			} else if (travel()) {
 				settle({ translate: '0 0' }, 240, reset);
+			} else {
+				reset();
 			}
 		}
 
