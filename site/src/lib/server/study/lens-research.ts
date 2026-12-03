@@ -115,13 +115,13 @@ async function gather(p: Perspective, input: LensInput, questions: string[], sig
 		];
 	});
 	const settled = await Promise.allSettled(searches);
-	const found = new Map<string, ResearchDocument>();
+	const found: ResearchDocument[] = [];
 	let failed = false;
 	for (const result of settled) {
 		if (result.status === 'rejected') { searchFailed(`lens-${p.slug}-search`, result.reason); failed = true; continue; }
-		for (const doc of result.value) if (!found.has(doc.source.id)) found.set(doc.source.id, doc);
+		found.push(...result.value);
 	}
-	return { documents: [...found.values()], failed };
+	return { documents: mergeDocuments(found), failed };
 }
 
 /** Gives every unit an id unique across the whole study, so reviewer verdicts stay unambiguous. */

@@ -4,7 +4,7 @@ const jev = vi.hoisted(() => ({ askNouls: vi.fn() }));
 vi.mock('./jev.js', async (original) => ({ ...(await original<typeof import('./jev.js')>()), askNouls: jev.askNouls }));
 const limits = vi.hoisted(() => ({ allowJevCheck: vi.fn() }));
 vi.mock('./limits.js', () => limits);
-import { JevUnavailable } from './jev.js';
+import { JevBadAnswer, JevUnavailable } from './jev.js';
 import { POST } from '../../../routes/api/study/jev/+server';
 
 const TOKEN = 't'.repeat(32);
@@ -81,6 +81,13 @@ describe('req 1: answers and fingerprint', () => {
 		jev.askNouls.mockRejectedValue(new JevUnavailable('http 401'));
 		const response = await send({ state: {}, questions });
 		expect(response.status).toBe(502); expect(await response.json()).toEqual({ error: 'Jev unavailable', reason: 'http 401' });
+		expect(response.headers.get('cache-control')).toBe('no-store');
+	});
+	// Value: protects=one bad Jev answer does not stop proxied checks for 30 minutes; fails_when=the route maps JevBadAnswer to 502, which the proxy client reads as an outage; why_new=final7 review
+	it('422 with the reason when Jev gives a bad answer [final7]', async () => {
+		jev.askNouls.mockRejectedValue(new JevBadAnswer('missing answer'));
+		const response = await send({ state: {}, questions });
+		expect(response.status).toBe(422); expect(await response.json()).toEqual({ error: 'Jev bad answer', reason: 'missing answer' });
 		expect(response.headers.get('cache-control')).toBe('no-store');
 	});
 	it('fingerprint is the SHA-256 hex of the trimmed key, with its length, and never the key', async () => {

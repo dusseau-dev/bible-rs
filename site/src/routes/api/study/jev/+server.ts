@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { json } from '@sveltejs/kit';
 import { readBody } from '#lib/server/body.js';
-import { askNouls, JevUnavailable } from '#lib/server/study/jev.js';
+import { askNouls, JevBadAnswer, JevUnavailable } from '#lib/server/study/jev.js';
 import { allowJevCheck } from '#lib/server/study/limits.js';
 import type { RequestHandler } from './$types';
 
@@ -41,6 +41,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	try {
 		return json({ answers: await askNouls(body.state, questions, request.signal) }, { headers });
 	} catch (cause) {
+		if (cause instanceof JevBadAnswer) return fail(422, 'Jev bad answer', { reason: cause.message });
 		if (cause instanceof JevUnavailable) return fail(502, 'Jev unavailable', { reason: cause.message });
 		throw cause;
 	}

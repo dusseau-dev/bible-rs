@@ -188,6 +188,20 @@ it('keeps every lens\'s verified quote when two lenses cite different excerpts o
 	for (const quote of quotes) expect(excerpt).toContain(quote);
 });
 
+// Value: protects=every excerpt a lens's searches find reaches its writer and reviewer; fails_when=gather keeps only the first copy of a source; why_new=final7 review
+it('keeps every excerpt of one source found by different questions in one lens [AC-3, final7]', async () => {
+	const base = fixturePacket().documents[0];
+	const copy = (excerpt: string): ResearchDocument => ({ ...base, originalWork: 'gleaning', source: { ...base.source, id: 'research:gleaning', kind: 'academic', excerpt } });
+	const quotes = ['a gleaner kept what she gathered', 'a harvest earned a season of bread'];
+	vi.mocked(foundationDocuments).mockImplementation(async (query) => [copy(query.includes('glean') ? `Law: ${quotes[0]}.` : `Wages: ${quotes[1]}.`)]);
+	ai({ Economics: ['Who could glean?', 'What did a harvest earn?'] }, () => generated(1).map(d => ({ ...d, title: { ...d.title, sourceIds: ['research:gleaning'] } })));
+	jev();
+	await researchLenses(input());
+	const excerpts = vi.mocked(reviewUnits).mock.calls.flatMap(([, packet]) => packet.documents.filter(d => d.source.id === 'research:gleaning').map(d => d.source.excerpt));
+	expect(excerpts.length).toBeGreaterThan(0);
+	for (const excerpt of excerpts) for (const quote of quotes) expect(excerpt).toContain(quote);
+});
+
 it('caps any list of cards at the per-lens limit, best fit first', () => {
 	const cards = Array.from({ length: LENS_LIMITS.cardsPerLens + 2 }, (_, i): Discovery => ({ ...fixtureDiscovery(), id: `c${i}`, category: 'history', lens: 'Economics', fit: i / 10 }));
 	const kept = capPerLens([...cards, { ...fixtureDiscovery(), id: 'other', category: 'history', lens: 'Society', fit: 0 }]);
