@@ -26,9 +26,9 @@
 	ul { display:flex; gap:8px; margin:10px -28px 0; padding:0 28px 6px; list-style:none; overflow-x:auto; scroll-snap-type:x mandatory; scroll-padding-inline:28px; scrollbar-width:none; }
 	ul::-webkit-scrollbar { display:none; }
 	li { flex:none; scroll-snap-align:start; }
-	.poster-button { position:relative; display:block; width:120px; aspect-ratio:9 / 16; padding:0; border-radius:12px; overflow:hidden; outline:1px solid oklch(0 0 0 / .1); outline-offset:-1px; transition-property:scale; transition-duration:150ms; transition-timing-function:cubic-bezier(0.2, 0, 0, 1); }
+	.poster-button { position:relative; display:block; width:120px; aspect-ratio:9 / 16; padding:0; border-radius:12px; overflow:hidden; outline:1px solid oklch(0 0 0 / .1); outline-offset:-1px; transition:scale var(--motion-fast) var(--motion-easing); }
 	:global(html[data-theme='dark']) .poster-button { outline-color:oklch(1 0 0 / .1); }
-	.poster-button:active { scale:0.96; }
+	.poster-button:active { scale:var(--press-scale); }
 	.poster-button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 	@media (max-width:600px) { ul { margin-inline:-20px; padding-inline:20px; scroll-padding-inline:20px; } }
 	@media (prefers-reduced-motion:reduce) { .poster-button { transition:none; } }

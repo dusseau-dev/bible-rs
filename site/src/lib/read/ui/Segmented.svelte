@@ -81,13 +81,13 @@
 		color: var(--ink-2);
 		font: 500 13px/20px var(--font-ui);
 		white-space: nowrap;
-		transition: background-color var(--motion-fast);
+		transition: scale var(--motion-fast) var(--motion-easing);
 	}
 
 	@media (hover:hover) and (pointer:fine) { .segment:hover:not(.on) {
 		background: var(--fill);
 	} }
-	.segment:active { background:var(--fill-strong); }
+	.segment:active { background:var(--fill-strong); scale:var(--press-scale); }
 	@media (pointer:coarse) { .track { height:auto; min-height:48px; max-width:100%; overflow-x:auto; } .segment { min-height:44px; min-width:44px; flex-shrink:0; } }
 
 	.segment.on {

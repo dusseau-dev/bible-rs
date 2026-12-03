@@ -227,18 +227,31 @@ html[data-read] .t-label {
 	text-transform: uppercase;
 }
 
+/* Spatial travel (translate, scale, slides) runs for its duration times --motion-travel, so Reduce
+   Motion cuts the travel to 0 and keeps the fades. A pressed control gives way to --press-scale. */
+html[data-read] {
+	--motion-travel: 1;
+	--press-scale: 0.97;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	html[data-read] {
-		--motion-fast: 0ms;
-		--motion-base: 0ms;
-		--motion-slow: 0ms;
+		--motion-travel: 0;
 	}
 }
 
 html[data-read][data-reduce-motion] {
+	--motion-travel: 0;
+}
+
+/* What the keyboard does happens at once: motion makes a shortcut feel delayed (motion.svelte.ts
+   trackInput sets data-input). */
+html[data-read][data-input='keyboard'] {
 	--motion-fast: 0ms;
 	--motion-base: 0ms;
 	--motion-slow: 0ms;
+	--motion-travel: 0;
+	--press-scale: 1;
 }
 
 html[data-read] :where(button, [role='button'], a.follow) {
@@ -247,6 +260,9 @@ html[data-read] :where(button, [role='button'], a.follow) {
 	user-select: none;
 	-webkit-touch-callout: none;
 }
+
+/* A sheet's grip and header drag it closed (ui/gesture.ts), so the browser mustn't pan from them. */
+html[data-read] [data-sheet-handle] { touch-action: none; }
 
 /* Press feedback also works on touch, where the reader's hover styles are gated. */
 html[data-read] :where(button, [role='button'], a.follow):active:not(:disabled) { opacity:.75; }

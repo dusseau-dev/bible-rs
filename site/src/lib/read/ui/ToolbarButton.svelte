@@ -54,7 +54,7 @@
 		height: var(--titlebar-capsule-height);
 		border-radius: var(--titlebar-capsule-radius);
 		color: var(--ink);
-		transition: background-color var(--motion-fast);
+		transition: scale var(--motion-fast) var(--motion-easing);
 	}
 
 	.button.open {
@@ -62,6 +62,7 @@
 	}
 
 	.button:active:not(:disabled) {
+		scale: var(--press-scale);
 		background: var(--fill-strong);
 	}
 

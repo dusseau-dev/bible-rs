@@ -19,8 +19,10 @@
 </script>
 
 <!-- A slider: a 4 pt track with the accent up to the knob, a 20 pt white knob, optional ticks. -->
-<div class="slider" style:--t={t}>
+<div class="slider">
+	<!-- --t sits on the input it styles, so dragging restyles only the input, not the wrapper. -->
 	<input
+		style:--t={t}
 		{id}
 		type="range"
 		{min}
@@ -85,7 +87,6 @@
 		background: #fff;
 		box-shadow: var(--shadow-knob);
 		appearance: none;
-		transition: box-shadow var(--motion-fast);
 	}
 
 	input::-moz-range-thumb {

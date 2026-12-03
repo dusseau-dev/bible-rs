@@ -29,13 +29,13 @@
 		color: var(--ink-2);
 		font: 500 13px/20px var(--font-ui);
 		white-space: nowrap;
-		transition: background-color var(--motion-fast);
+		transition: scale var(--motion-fast) var(--motion-easing);
 	}
 
 	@media (hover:hover) and (pointer:fine) { .pill:hover:not(.selected) {
 		background: var(--fill);
 	} }
-	.pill:active { background:var(--fill-strong); }
+	.pill:active { background:var(--fill-strong); scale:var(--press-scale); }
 	@media (pointer:coarse) { .pill { min-height:44px; min-width:44px; } }
 
 	.selected {

@@ -4,6 +4,27 @@ import { onFrame } from './frame.js';
 
 export const reducedMotion = new MediaQuery('(prefers-reduced-motion: reduce)', false);
 
+/** Whether motion should hold still: the system's Reduce Motion or the reader's own setting. */
+export function stillMotion() {
+	return reducedMotion.current || document.documentElement.hasAttribute('data-reduce-motion');
+}
+
+/**
+ * Marks the root with the last kind of input, `data-input="keyboard"` or `"pointer"`, so what a
+ * shortcut opens appears at once (read.css zeroes the motion tokens under keyboard input).
+ */
+export function trackInput() {
+	const root = document.documentElement;
+	const keyboard = () => (root.dataset.input = 'keyboard');
+	const pointer = () => (root.dataset.input = 'pointer');
+	addEventListener('keydown', keyboard, true);
+	addEventListener('pointerdown', pointer, true);
+	return () => {
+		removeEventListener('keydown', keyboard, true);
+		removeEventListener('pointerdown', pointer, true);
+	};
+}
+
 /** Reports whether at least `threshold` of the element is on screen in a visible tab. */
 function watchVisibility(node: Element, onChange: (visible: boolean) => void, threshold = 0.35) {
 	let intersecting = false;

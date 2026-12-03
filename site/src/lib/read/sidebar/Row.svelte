@@ -115,7 +115,6 @@
 		color: var(--ink);
 		font: var(--type-ui);
 		text-align: left;
-		transition: background-color 100ms;
 	}
 
 	@media (hover: hover) and (pointer: fine) {

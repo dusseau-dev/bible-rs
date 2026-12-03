@@ -95,7 +95,10 @@
 		position: absolute;
 		inset: 0;
 		background: var(--scrim);
-		animation: fade var(--motion-base) var(--motion-easing);
+		transition: opacity var(--motion-base) var(--motion-easing);
+		@starting-style {
+			opacity: 0;
+		}
 	}
 
 	.sheet {
@@ -110,22 +113,18 @@
 		color: var(--ink);
 		font: var(--type-ui);
 		outline: none;
-		animation: rise var(--motion-base) var(--motion-easing);
-	}
-
-	@keyframes fade {
-		from {
+		/* Transitions rather than keyframes, so a sheet closed mid-rise doesn't restart from zero. */
+		transition:
+			opacity var(--motion-base) var(--motion-easing),
+			translate calc(var(--motion-base) * var(--motion-travel)) var(--motion-easing),
+			scale calc(var(--motion-base) * var(--motion-travel)) var(--motion-easing);
+		@starting-style {
 			opacity: 0;
+			translate: 0 8px;
+			scale: 0.98;
 		}
 	}
 	@media (max-width:700px), (max-height:500px) {
 		.sheet { margin-top:16px !important; max-height:calc(var(--visual-height,100dvh) - 32px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)) !important; }
-	}
-
-	@keyframes rise {
-		from {
-			opacity: 0;
-			transform: translateY(8px) scale(0.98);
-		}
 	}
 </style>

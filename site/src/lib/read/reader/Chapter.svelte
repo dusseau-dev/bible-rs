@@ -408,7 +408,7 @@
 	}
 
 	.v.flash {
-		animation: flash 2.2s linear forwards;
+		animation: flash var(--verse-flash) var(--motion-easing) forwards;
 	}
 
 	@keyframes flash {
@@ -470,7 +470,6 @@
 		vertical-align: -5px;
 		color: var(--accent);
 		text-indent: 0;
-		transition: background-color var(--motion-fast);
 	}
 
 	@media (hover: hover) and (pointer: fine) {

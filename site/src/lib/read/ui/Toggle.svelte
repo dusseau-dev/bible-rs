@@ -35,7 +35,6 @@
 		height: 24px;
 		border-radius: 12px;
 		background: var(--fill-strong);
-		transition: background-color var(--motion-fast);
 	}
 
 	.switch.on {
@@ -57,9 +56,7 @@
 		border-radius: 50%;
 		background: #fff;
 		box-shadow: var(--shadow-knob);
-		transition:
-			transform var(--motion-fast) var(--motion-easing),
-			background-color var(--motion-fast);
+		transition: transform calc(var(--motion-fast) * var(--motion-travel)) var(--motion-easing);
 	}
 
 	:global(html[data-theme='dark']) .switch:not(.on) .knob {
