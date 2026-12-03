@@ -69,7 +69,6 @@
 	class:active
 	bind:this={bar}
 	style:top="{top}px"
-	style:--thumb-y="calc({frac} * (100% - {THUMB}px))"
 	style:--nt-y="{(nt / CHAPTERS) * 100}%"
 	role="scrollbar"
 	aria-controls="reader"
@@ -84,7 +83,8 @@
 	onpointerleave={() => !dragging && (hover = null)}
 >
 	<div class="tick"></div>
-	<div class="thumb"></div>
+	<!-- Positioned itself: a variable on the bar would restyle the bar on every drag move. -->
+	<div class="thumb" style:top="calc({frac} * (100% - {THUMB}px))"></div>
 	{#if hover}
 		<div class="tip t-small" style:top="{hover.y}px">{hover.label}</div>
 	{/if}
@@ -98,7 +98,7 @@
 		width: 10px;
 		border-radius: 6px;
 		opacity: 0;
-		transition: opacity 200ms;
+		transition: opacity var(--motion-base) var(--motion-easing);
 		touch-action: none;
 		z-index: 2;
 	}
@@ -125,7 +125,6 @@
 		position: absolute;
 		left: 2px;
 		right: 2px;
-		top: var(--thumb-y);
 		height: 36px;
 		border-radius: 4px;
 		background: color-mix(in srgb, var(--ink-3) 70%, transparent);

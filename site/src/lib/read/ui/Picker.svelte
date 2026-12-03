@@ -41,10 +41,14 @@
 		color: var(--ink);
 		font: var(--type-ui-strong);
 		white-space: nowrap;
-		transition: background-color var(--motion-fast);
+		transition: scale var(--motion-fast) var(--motion-easing);
 	}
 
 	@media (hover: hover) and (pointer: fine) { .picker:hover { background: var(--fill); } }
+
+	.picker:active {
+		scale: var(--press-scale);
+	}
 
 	.picker:active,
 	.picker.open {

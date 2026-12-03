@@ -49,9 +49,7 @@
 		border-radius: 16px;
 		font: 500 13px/20px var(--font-ui);
 		white-space: nowrap;
-		transition:
-			background-color var(--motion-fast),
-			box-shadow var(--motion-fast);
+		transition: scale var(--motion-fast) var(--motion-easing);
 	}
 
 	.sm {
@@ -121,6 +119,10 @@
 	.primary:active:not(:disabled),
 	.destructive:active:not(:disabled) {
 		background-image: linear-gradient(var(--pressed-wash), var(--pressed-wash));
+	}
+
+	.button:active:not(:disabled) {
+		scale: var(--press-scale);
 	}
 
 	.button:disabled {

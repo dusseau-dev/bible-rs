@@ -208,7 +208,7 @@
 	}
 
 	.v.flash {
-		animation: flash 2.2s linear forwards;
+		animation: flash var(--verse-flash) var(--motion-easing) forwards;
 	}
 
 	@keyframes flash {

@@ -104,7 +104,6 @@
 		border-radius: 18px;
 		background: var(--fill);
 		font: 500 13px/20px var(--font-ui);
-		transition: background-color var(--motion-fast);
 	}
 
 	.starts a:hover {

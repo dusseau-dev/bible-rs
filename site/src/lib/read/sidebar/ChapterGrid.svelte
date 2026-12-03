@@ -64,7 +64,6 @@
 		color: var(--ink-2);
 		font: var(--type-small);
 		font-variant-numeric: tabular-nums;
-		transition: background-color 100ms;
 	}
 
 	.chip > :global(.ring) {

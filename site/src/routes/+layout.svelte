@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import type { LayoutProps } from './$types';
 	import { startPwa } from '../lib/pwa/pwa.svelte';
+	import { trackInput } from '../lib/motion.svelte';
 	import UpdateNotice from '#lib/pwa/UpdateNotice.svelte';
 
 	let { children, data }: LayoutProps = $props();
@@ -12,21 +13,34 @@
 	let retry = $state(() => {});
 	const swipePrototype = $derived(page.url.searchParams.get('reader') === 'swipe' || (import.meta.env.DEV && page.url.searchParams.get('prototype') === 'swipe'));
 	onMount(startPwa);
+	onMount(trackInput);
 	onMount(() => {
 		const viewport = window.visualViewport;
 		if (!viewport) return;
-		const resize = () => {
+		// These root variables restyle the whole page, so iOS's stream of viewport scroll events during
+		// a pan is folded into one write per frame, and only values that changed are written.
+		const written = new Map<string, string>();
+		let frame = 0;
+		const write = () => {
+			frame = 0;
 			// Preserve pinch zoom: only adapt to keyboard/browser-chrome resizing at normal scale.
 			if (viewport.scale !== 1) return;
 			const style = document.documentElement.style;
-			style.setProperty('--visual-height', `${viewport.height}px`);
-			style.setProperty('--visual-top', `${viewport.offsetTop}px`);
-			style.setProperty('--keyboard-inset', `${Math.max(0, innerHeight - viewport.height - viewport.offsetTop)}px`);
+			for (const [name, value] of [
+				['--visual-height', `${viewport.height}px`],
+				['--visual-top', `${viewport.offsetTop}px`],
+				['--keyboard-inset', `${Math.max(0, innerHeight - viewport.height - viewport.offsetTop)}px`]
+			]) {
+				if (written.get(name) === value) continue;
+				written.set(name, value);
+				style.setProperty(name, value);
+			}
 		};
-		resize();
+		const resize = () => { frame ||= requestAnimationFrame(write); };
+		write();
 		viewport.addEventListener('resize', resize);
 		viewport.addEventListener('scroll', resize);
-		return () => { viewport.removeEventListener('resize', resize); viewport.removeEventListener('scroll', resize); };
+		return () => { cancelAnimationFrame(frame); viewport.removeEventListener('resize', resize); viewport.removeEventListener('scroll', resize); };
 	});
 	onMount(() => {
 		// The old offline cache must not outlive the private-reader rollout.

@@ -684,8 +684,8 @@
   "motion": {
     "fast_ms": 120,
     "base_ms": 200,
-    "slow_ms": 320,
-    "easing": "cubic-bezier(0.2, 0, 0, 1)",
+    "slow_ms": 280,
+    "easing": "cubic-bezier(0.23, 1, 0.32, 1)",
     "verse_flash_ms": 900
   }
 }

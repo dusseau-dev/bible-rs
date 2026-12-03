@@ -3,6 +3,8 @@
 	import { getApp, type ReaderHandle } from '../app.svelte';
 	import { BOOKS, bookOf } from '../books';
 	import { Icon } from '../ui';
+	import { dragToDismiss } from '../ui/gesture';
+	import { stillMotion } from '../../motion.svelte';
 	import type { Category } from '../study-items';
 	import { CHAPTERS, type VerseRef } from '../core';
 	import SettingsSheet from '../settings/SettingsSheet.svelte';
@@ -26,7 +28,6 @@
 	let picker: HTMLDialogElement;
 	let notes: HTMLDialogElement;
 	let notesExpanded = $state(false);
-	let keyboardInteraction = $state(false);
 	let bookQuery = $state('');
 	let chapterPick = $state(initial - firstBook.firstChapter + 1);
 	let pickerBookIndex = $state(firstBook.index);
@@ -174,7 +175,7 @@
 
 	function move(step: number, smooth = true) {
 		const index = Math.max(0, Math.min(cards.length - 1, active + step));
-		feed.scrollTo({ top: index * feed.clientHeight, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' });
+		feed.scrollTo({ top: index * feed.clientHeight, behavior: smooth && !stillMotion() ? 'smooth' : 'instant' });
 	}
 
 	async function switchMode(next: typeof mode) {
@@ -256,7 +257,6 @@
 	}
 
 	function keydown(event: KeyboardEvent) {
-		keyboardInteraction = true;
 		if (event.key === 'Escape' && actionsOpen) { actionsOpen = false; actionsToggle?.focus(); return; }
 		if (overlayOpen || picker?.open || notes?.open || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
 		if (event.target instanceof HTMLElement && event.target.closest('.long-verse')) return;
@@ -290,11 +290,10 @@
 </script>
 
 <svelte:window onkeydown={keydown} onpointerdown={event => {
-	keyboardInteraction = false;
 	if (actionsOpen && !verseTools?.contains(event.target as Node)) actionsOpen = false;
 }} />
 
-<div class="swipe-prototype" class:keyboard-interaction={keyboardInteraction} data-theme-preview={appearance} bind:this={surface}>
+<div class="swipe-prototype" data-theme-preview={appearance} bind:this={surface}>
 	<div class="swipe-device">
 		<div class="prototype-reader" class:verse-mode={mode === 'verses'} inert={overlayOpen}>
 			<header class="swipe-header">
@@ -364,8 +363,8 @@
 		<Toasts />
 	</div>
 
-	<dialog class="swipe-picker" bind:this={picker} onclick={e => { if (e.target === picker) picker.close(); }} onclose={() => showSaved = false}>
-		<div class="picker-grip"></div><header><div><span class="prototype-eyebrow">YOUR BIBLE</span><h2>{showSaved ? 'Saved passages' : 'Where shall we go?'}</h2></div><button class="sheet-close" aria-label="Close passage picker" onclick={() => picker.close()}><Icon name="close" size={20} /></button></header>
+	<dialog class="swipe-picker" bind:this={picker} {@attach dragToDismiss(() => picker.close())} onclick={e => { if (e.target === picker) picker.close(); }} onclose={() => showSaved = false}>
+		<div class="picker-grip" data-sheet-handle></div><header data-sheet-handle><div><span class="prototype-eyebrow">YOUR BIBLE</span><h2>{showSaved ? 'Saved passages' : 'Where shall we go?'}</h2></div><button class="sheet-close" aria-label="Close passage picker" onclick={() => picker.close()}><Icon name="close" size={20} /></button></header>
 		<div class="picker-tabs" role="group" aria-label="Passage library"><button aria-pressed={!showSaved} onclick={() => showSaved = false}>Books</button><button aria-pressed={showSaved} onclick={() => showSaved = true}>Saved{saved.length ? ` · ${saved.length}` : ''}</button></div>
 		{#if showSaved}
 			{#if saved.length}<div class="saved-passages">{#each saved as item}{@const { book: b, chapter: c, verse: v } = item.verse}<button onclick={async () => { mode = 'verses'; picker.close(); navigate(BOOKS[b].firstChapter + c - 1, v); }}><Icon name="bookmark-fill" size={18} /><span>{BOOKS[b].name} {c}:{v}</span><Icon name="chevron-right" size={18} /></button>{/each}</div>{:else}<div class="saved-empty"><Icon name="bookmark" size={30} /><h3>Keep a verse close.</h3><p>Tap Save beside a passage.<br />Saved with your Bible notes on this device.</p></div>{/if}
@@ -375,5 +374,5 @@
 		{/if}
 	</dialog>
 
-	<dialog class="swipe-note" class:expanded={notesExpanded} bind:this={notes} onclose={() => { saveReflection(); noteVerse = null; }} onclick={e => { if (e.target === notes) notes.close(); }}><div class="picker-grip"></div><header><button class="sheet-close" aria-label="Back to reading" onclick={() => notes.close()}><Icon name="chevron-left" size={20} /></button><div class="selected-passage">{#if !notesExpanded}<blockquote><ScriptureRuns runs={current?.runs ?? []} redLetters={app.settings.typo.redLetters} /></blockquote>{/if}<h2>{reference}</h2></div><button class="sheet-close" aria-label={notesExpanded ? 'Collapse reflection' : 'Expand reflection'} aria-expanded={notesExpanded} onclick={() => notesExpanded = !notesExpanded}><Icon name={notesExpanded ? 'contract' : 'expand'} size={20} /></button></header><label for="reflection">What stays with you?</label><textarea id="reflection" placeholder="A thought, a question, a prayer…" bind:value={noteText} oninput={editReflection} rows="6"></textarea><div class="note-footer"><span>This device only</span><button onclick={() => { saveReflection(); notes.close(); }}>Save reflection <Icon name="check" size={16} /></button></div></dialog>
+	<dialog class="swipe-note" class:expanded={notesExpanded} bind:this={notes} {@attach dragToDismiss(() => notes.close())} onclose={() => { saveReflection(); noteVerse = null; }} onclick={e => { if (e.target === notes) notes.close(); }}><div class="picker-grip" data-sheet-handle={notesExpanded ? undefined : ''}></div><header data-sheet-handle={notesExpanded ? undefined : ''}><button class="sheet-close" aria-label="Back to reading" onclick={() => notes.close()}><Icon name="chevron-left" size={20} /></button><div class="selected-passage">{#if !notesExpanded}<blockquote><ScriptureRuns runs={current?.runs ?? []} redLetters={app.settings.typo.redLetters} /></blockquote>{/if}<h2>{reference}</h2></div><button class="sheet-close" aria-label={notesExpanded ? 'Collapse reflection' : 'Expand reflection'} aria-expanded={notesExpanded} onclick={() => notesExpanded = !notesExpanded}><Icon name={notesExpanded ? 'contract' : 'expand'} size={20} /></button></header><label for="reflection">What stays with you?</label><textarea id="reflection" placeholder="A thought, a question, a prayer…" bind:value={noteText} oninput={editReflection} rows="6"></textarea><div class="note-footer"><span>This device only</span><button onclick={() => { saveReflection(); notes.close(); }}>Save reflection <Icon name="check" size={16} /></button></div></dialog>
 </div>

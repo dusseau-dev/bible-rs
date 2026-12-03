@@ -97,8 +97,8 @@ html[data-read] {
 	--focus-ring-width: 3px;
 	--motion-fast: 120ms;
 	--motion-base: 200ms;
-	--motion-slow: 320ms;
-	--motion-easing: cubic-bezier(0.2, 0, 0, 1);
+	--motion-slow: 280ms;
+	--motion-easing: cubic-bezier(0.23, 1, 0.32, 1);
 	--verse-flash: 900ms;
 	--swatch-yellow: #ebc24a;
 	--swatch-green: #6dbe7e;

@@ -5,6 +5,7 @@
 
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { getApp } from '../app.svelte';
 	import { categories, itemsFrom, studyCounts, type Category } from '../study-items';
 	import { discoveryBadges, emptyCategory } from '../discovery-status';
@@ -14,6 +15,7 @@
 	import { needsRefresh, studyCache, studyKey } from '../study-cache';
 	import { requestStudy } from '../study-stream';
 	import { Icon } from '../ui';
+	import { capture, commits, dragToDismiss, FRICTION, velocity } from '../ui/gesture';
 	import DiscoveryList from './DiscoveryList.svelte';
 	import ShortsFeed from './ShortsFeed.svelte';
 	import ShortsShelf from './ShortsShelf.svelte';
@@ -32,6 +34,9 @@
 	let categoryBar: HTMLDivElement;
 	let content: HTMLDivElement;
 	let expanded = $state(false);
+	/** Docked as a bottom sheet (the max-width:1240px layout) and not expanded: drag the header to close. */
+	const docked = new MediaQuery('(max-width: 1240px)');
+	const draggable = $derived(!expanded && docked.current);
 	const place = () => {
 		const key = studyKey(passage);
 		if (!places.has(key)) places.set(key, { filter: 'all', scroll: new Map() });
@@ -69,27 +74,49 @@
 	/** Cards revealed in this opening of the study; they don't rise again on a category switch. */
 	const seen = new Set<string>();
 
-	// A sideways swipe across the cards moves to the next or previous category (touch only).
+	// A sideways swipe across the cards moves to the next or previous category (touch only). The
+	// cards follow the first finger; a flick or a 48px drag commits, and past the first or last
+	// category they give with friction and settle back. The cards move by transitions (CSS .content),
+	// so a swipe mid-flight carries on from where they are.
 	const ORDER: (Category | 'all')[] = ['all', ...categories.map((c) => c.id)];
-	let slide = $state<'left' | 'right' | null>(null);
-	let swipe: { x: number; y: number; id: number } | null = null;
-	const stillMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.hasAttribute('data-reduce-motion');
+	let swipe: { x: number; y: number; id: number; sideways: boolean; speed: ReturnType<typeof velocity> } | null = null;
+	const neighbour = (dx: number) => ORDER[ORDER.indexOf(filter) + (dx < 0 ? 1 : -1)];
 	function swipeStart(event: PointerEvent) {
-		swipe = null;
+		if (swipe || !event.isPrimary) return;
 		if (!immersive || event.pointerType === 'mouse' || (event.target as Element).closest('.badges, .shelf, .feed-frame, input, textarea')) return;
-		swipe = { x: event.clientX, y: event.clientY, id: event.pointerId };
+		swipe = { x: event.clientX, y: event.clientY, id: event.pointerId, sideways: false, speed: velocity() };
+	}
+	function swipeMove(event: PointerEvent) {
+		if (!swipe || event.pointerId !== swipe.id) return;
+		const dx = event.clientX - swipe.x, dy = event.clientY - swipe.y;
+		if (!swipe.sideways) {
+			if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) { swipe = null; return; }
+			if (Math.abs(dx) < 10 || Math.abs(dx) <= 2 * Math.abs(dy)) return;
+			swipe.sideways = true;
+			capture(content, event.pointerId);
+			content.style.transition = 'none';
+		}
+		swipe.speed.add(event.timeStamp, dx);
+		content.style.translate = `${dx * (neighbour(dx) ? 0.5 : FRICTION)}px 0`;
 	}
 	function swipeEnd(event: PointerEvent) {
 		const start = swipe;
-		swipe = null;
 		if (!start || start.id !== event.pointerId) return;
-		const dx = event.clientX - start.x, dy = event.clientY - start.y;
-		if (Math.abs(dx) < 48 || Math.abs(dx) <= 2 * Math.abs(dy)) return;
-		const next = ORDER[ORDER.indexOf(filter) + (dx < 0 ? 1 : -1)];
-		if (!next) return;
-		slide = null;
+		swipe = null;
+		if (!start.sideways) return;
+		const dx = event.clientX - start.x, speed = start.speed.get();
+		const next = neighbour(dx);
+		content.style.transition = '';
+		if (!next || event.type !== 'pointerup' || !commits(Math.abs(dx), Math.sign(speed) === Math.sign(dx) ? Math.abs(speed) : 0, 48)) {
+			content.style.translate = '';
+			return;
+		}
 		show(next);
-		if (!stillMotion()) void tick().then(() => { slide = dx < 0 ? 'right' : 'left'; });
+		// The next category enters from the side the finger came from, softened by a 2px blur.
+		content.style.transition = 'none';
+		Object.assign(content.style, { translate: `${dx < 0 ? 24 : -24}px 0`, opacity: '0.4', filter: 'blur(2px)' });
+		void content.offsetWidth;
+		Object.assign(content.style, { transition: '', translate: '', opacity: '', filter: '' });
 	}
 	type ShownItem = ReturnType<typeof itemsFrom>[number];
 	const itemKey = (item: ShownItem) => studyItemKey(item.category, item.title || item.links[0]?.title || item.kind, item.text, item.links[0]?.url);
@@ -128,7 +155,7 @@
 		// Arrival motion is for cards streaming in beside ones already shown; a first load uses the entrance.
 		if (animate && result) {
 			const fresh = keysOf(next).filter(key => !before.has(key));
-			if (fresh.length) arrivals = new Map([...arrivals, ...fresh.map((key, i) => [key, Math.min(i, 8)] as const)]);
+			if (fresh.length) arrivals = new Map([...arrivals, ...fresh.map((key, i) => [key, Math.min(i, 3)] as const)]);
 		}
 		result = next; pending = nextPending;
 		await tick();
@@ -203,9 +230,9 @@
 	</div>
 {/snippet}
 
-<div bind:this={folio} class="folio" class:immersive class:expanded class:tiktok={immersive && expanded && filter === 'videos' && videos.length > 0} role="dialog" aria-modal="false" aria-label="Go deeper passage study" tabindex="-1">
+<div bind:this={folio} {@attach dragToDismiss(close)} class="folio" class:immersive class:expanded class:tiktok={immersive && expanded && filter === 'videos' && videos.length > 0} role="dialog" aria-modal="false" aria-label="Go deeper passage study" tabindex="-1">
 	<p class="sr-only" role="status">{announcement}</p>
-	<header class="folio-header">
+	<header class="folio-header" data-sheet-handle={draggable ? '' : undefined}>
 		{#if immersive}
 			<button type="button" class="icon-button" aria-label="Back to reading" onclick={close}><Icon name="chevron-left" size={20} /></button>
 			<div class="selected-passage">{#if !expanded}<blockquote>{#if quoteRuns.length}<ScriptureRuns runs={quoteRuns} highlights={quoteHighlights} redLetters={app.settings.typo.redLetters} />{:else}{selectedQuote ?? result?.passageText ?? ''}{/if}</blockquote>{/if}<h2>{reference || result?.reference || 'Passage study'}</h2></div>
@@ -217,7 +244,7 @@
 	</header>
 	<!-- The sideways swipe is a touch shortcut for the category tabs, which stay the accessible control. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="content" class:shorts={immersive && expanded && filter === 'videos'} bind:this={content} bind:clientHeight={contentHeight} onscroll={() => { if (immersive) place().scroll.set(filter, content.scrollTop); }} class:slide-from-right={slide === 'right'} class:slide-from-left={slide === 'left'} onanimationend={(event) => { if (event.target === event.currentTarget || (event.target as Element).parentElement === content) slide = null; }} onpointerdown={swipeStart} onpointerup={swipeEnd} onpointercancel={() => swipe = null} style:--sticky-top="{immersive ? 0 : chipsHeight}px" style:--feed-max="{Math.max(immersive ? 160 : 320, contentHeight - (immersive ? 0 : chipsHeight) - 28)}px">
+	<div class="content" class:shorts={immersive && expanded && filter === 'videos'} bind:this={content} bind:clientHeight={contentHeight} onscroll={() => { if (immersive) place().scroll.set(filter, content.scrollTop); }} onpointerdown={swipeStart} onpointermove={swipeMove} onpointerup={swipeEnd} onpointercancel={swipeEnd} style:--sticky-top="{immersive ? 0 : chipsHeight}px" style:--feed-max="{Math.max(immersive ? 160 : 320, contentHeight - (immersive ? 0 : chipsHeight) - 28)}px">
 		{#if !immersive}
 		<div class="passage-intro">
 			<blockquote class="selection-quote">{selectedQuote ?? result?.passageText ?? 'Reading the selected passage…'}</blockquote>
@@ -377,17 +404,16 @@
 	.category-dock { flex:none; padding:6px 0 max(6px,env(safe-area-inset-bottom,0px)); background:var(--surface); box-shadow:0 -1px var(--separator); }
 	.category-dock .chips { position:static; flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; gap:6px; border:0; padding:4px 16px; scroll-padding-inline:16px; scroll-snap-type:x proximity; mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 28px),transparent); }
 	.category-dock .chips::-webkit-scrollbar { display:none; }
-	.category-dock .chips button { position:relative; flex:none; display:inline-flex; align-items:center; gap:6px; min-width:0; min-height:36px; height:36px; padding:0 14px; border:0; border-radius:999px; background:var(--fill); color:var(--ink-2); font-size:13px; font-weight:500; scroll-snap-align:start; transition:scale 120ms cubic-bezier(.2,0,0,1), background-color 150ms ease, color 150ms ease; }
+	.category-dock .chips button { position:relative; flex:none; display:inline-flex; align-items:center; gap:6px; min-width:0; min-height:36px; height:36px; padding:0 14px; border:0; border-radius:999px; background:var(--fill); color:var(--ink-2); font-size:13px; font-weight:500; scroll-snap-align:start; transition:scale var(--motion-fast) var(--motion-easing); }
 	/* The pill is 36px; the touch target stays 44px. */
 	.category-dock .chips button::after { content:''; position:absolute; inset:-4px 0; }
-	.category-dock .chips button:active { scale:.96; }
+	.category-dock .chips button:active { scale:var(--press-scale); }
 	.category-dock .chips button.active { background:var(--accent-soft); color:var(--accent); font-weight:600; }
 	.category-dock .chips button.none:not(.active) { color:var(--ink-3); }
 	.category-dock .count { padding:0; background:none; color:inherit; font-size:12px; font-weight:500; opacity:.6; }
 	.category-dock .active .count { opacity:.8; }
 	.category-dock .pending { width:5px; height:5px; margin:0 1px; background:currentColor; opacity:.45; }
 	@media (hover:hover) and (pointer:fine) { .category-dock .chips button:hover:not(.active) { background:var(--fill-strong); } }
-	@media (prefers-reduced-motion:reduce) { .category-dock .chips button:active { scale:1; } }
 	.folio.immersive.expanded { inset:0; width:100%; height:100dvh; max-height:none; border:0; border-radius:0; transform:none; }
 	.expanded .folio-header { padding-top:max(12px,env(safe-area-inset-top,0px)); align-items:center; }
 	.expanded .selected-passage h2 { color:var(--ink); font-size:14px; }
@@ -403,11 +429,10 @@
 	.tiktok .icon-button { color:#fff; filter:drop-shadow(0 1px 3px rgb(0 0 0 / .5)); }
 	.tiktok .icon-button:active { background:rgb(255 255 255 / .15); }
 	.tiktok .content.shorts { height:100%; }
-	@media (prefers-reduced-motion:reduce) { .folio :global(button) { transition:none; } }
 	.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 	/* Placeholder cards share StudyCard's shape so arriving cards replace them without a jump. */
 	.placeholders { padding-top:12px; }
-	.placeholder { display:flex; flex-direction:column; gap:9px; padding:16px; margin:0 0 12px; border:1px solid var(--separator); border-radius:14px; background:var(--surface); animation:study-pulse 1.6s ease-in-out infinite alternate; }
+	.placeholder { display:flex; flex-direction:column; gap:9px; padding:16px; margin:0 0 12px; border:1px solid var(--separator); border-radius:14px; background:var(--surface); animation:study-pulse .9s ease-in-out infinite alternate; }
 	.placeholders:not(.cards) .placeholder { border-width:0 0 1px; border-radius:0; padding:18px 0; margin:0; }
 	.bar { display:block; height:10px; border-radius:5px; background:var(--fill); }
 	.label-bar { width:80px; height:12px; margin-bottom:4px; }
@@ -415,23 +440,22 @@
 	.title-bar.short { width:45%; margin-bottom:4px; }
 	.line { width:100%; }
 	.pending { width:6px; height:6px; margin:0 6px; border-radius:50%; background:var(--ink-3); }
-	.count { animation:study-count-in 150ms cubic-bezier(.2,0,0,1); }
+	.count { animation:study-count-in 150ms var(--motion-easing); }
 	/* Cards rise in the first time they scroll into view (reveal.ts): 12px over 220ms. Cards that
-	   stream in mid-study use the arrival values, 8px over 200ms, staggered 40ms. */
-	.folio :global([data-card]) { --rise:12px; --dur:220ms; transition:opacity var(--dur) cubic-bezier(.2,0,0,1), translate var(--dur) cubic-bezier(.2,0,0,1), scale 100ms cubic-bezier(.2,0,0,1); }
-	.folio :global([data-card].arrive) { --rise:8px; --dur:200ms; transition-delay:calc(var(--i, 0) * 40ms), calc(var(--i, 0) * 40ms), 0s; }
+	   stream in mid-study use the arrival values, 8px over 200ms, staggered 30ms for at most 3 steps so
+	   the last one lands inside 300ms. Under Reduce Motion they fade in place (--motion-travel). */
+	.folio :global([data-card]) { --rise:12px; --dur:220ms; transition:opacity var(--dur) var(--motion-easing), translate calc(var(--dur) * var(--motion-travel)) var(--motion-easing), scale var(--motion-fast) var(--motion-easing); }
+	.folio :global([data-card].arrive) { --rise:8px; --dur:200ms; transition-delay:calc(var(--i, 0) * 30ms), calc(var(--i, 0) * 30ms), 0s; }
 	.folio :global([data-card]:not(.revealed)) { opacity:0; translate:0 var(--rise); }
 	/* A pressed card gives way slightly; a pressed button inside keeps its own feedback. */
-	.immersive :global([data-card]:active:not(:has(button:active, a:active))) { scale:.98; }
+	.immersive :global([data-card]:active:not(:has(button:active, a:active))) { scale:max(.98, var(--press-scale)); }
 	.immersive .content { scroll-snap-type:y proximity; scroll-padding-top:12px; touch-action:pan-y; }
 	.immersive .content :global([data-card]) { scroll-snap-align:start; }
-	.content.slide-from-right > :global(*) { animation:study-slide-right 240ms cubic-bezier(.2,0,0,1); }
-	.content.slide-from-left > :global(*) { animation:study-slide-left 240ms cubic-bezier(.2,0,0,1); }
+	/* A category swipe moves the cards themselves (swipeMove), by transition so it can be interrupted. */
+	.content { transition:translate calc(var(--motion-base) * var(--motion-travel)) var(--motion-easing), opacity var(--motion-base) var(--motion-easing), filter var(--motion-base) var(--motion-easing); }
 	@keyframes -global-study-pulse { from { opacity:.5; } to { opacity:1; } }
 	@keyframes -global-study-count-in { from { opacity:0; } }
-	@keyframes -global-study-slide-right { from { translate:32px 0; opacity:.4; } }
-	@keyframes -global-study-slide-left { from { translate:-32px 0; opacity:.4; } }
-	@media (prefers-reduced-motion:reduce) { .placeholder, .count, .content > :global(*) { animation:none !important; } .folio :global([data-card]) { transition:none; } .immersive :global([data-card]:active) { scale:1; } }
-	:global(html[data-reduce-motion]) .placeholder, :global(html[data-reduce-motion]) .count, :global(html[data-reduce-motion]) .content > :global(*) { animation:none !important; }
-	:global(html[data-reduce-motion] .folio [data-card]) { transition:none; }
+	/* Reduce Motion stills the loading pulse; travel is already gone (--motion-travel), fades stay. */
+	@media (prefers-reduced-motion:reduce) { .placeholder { animation:none; } }
+	:global(html[data-reduce-motion]) .placeholder { animation:none; }
 </style>

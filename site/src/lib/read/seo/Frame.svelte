@@ -116,7 +116,6 @@
 		background: var(--fill);
 		font: var(--type-ui-strong);
 		white-space: nowrap;
-		transition: background-color var(--motion-fast);
 	}
 
 	@media (hover: hover) and (pointer: fine) {

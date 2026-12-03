@@ -402,7 +402,7 @@
 		left: 0;
 		width: var(--extent);
 		transform: translateX(-100%);
-		transition: transform var(--motion-slow) var(--motion-easing);
+		transition: transform calc(var(--motion-slow) * var(--motion-travel)) var(--motion-easing);
 		z-index: 3;
 	}
 
@@ -413,7 +413,7 @@
 	.main {
 		position: absolute;
 		inset: 0 0 0 var(--left);
-		transition: left var(--motion-slow) var(--motion-easing);
+		transition: left calc(var(--motion-slow) * var(--motion-travel)) var(--motion-easing);
 	}
 
 	.reading {

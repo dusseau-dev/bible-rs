@@ -166,9 +166,10 @@ a {
 		scroll-behavior: auto;
 	}
 
-	*,
-	*::before,
-	*::after {
+	/* The reader keeps its fades and drops only travel (read.css, --motion-travel). */
+	html:not([data-read]) *,
+	html:not([data-read]) *::before,
+	html:not([data-read]) *::after {
 		animation-duration: 0.01ms !important;
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;

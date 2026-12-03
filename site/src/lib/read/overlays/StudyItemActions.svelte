@@ -35,8 +35,8 @@
 <style>
 	.study-item-control { position:relative; width:100%; min-width:0; }
 	.item-actions { display:flex; align-items:center; justify-content:flex-end; gap:2px; }
-	button { display:flex; align-items:center; justify-content:center; gap:6px; min-height:44px; min-width:44px; padding:0 9px; border-radius:8px; color:var(--ink-2); font:12px var(--font-ui); touch-action:manipulation; user-select:none; -webkit-user-select:none; transition:scale 120ms cubic-bezier(.2,0,0,1),background-color 120ms ease; }
-	button:active { scale:.96; background:var(--fill); }
+	button { display:flex; align-items:center; justify-content:center; gap:6px; min-height:44px; min-width:44px; padding:0 9px; border-radius:8px; color:var(--ink-2); font:12px var(--font-ui); touch-action:manipulation; user-select:none; -webkit-user-select:none; transition:scale var(--motion-fast) var(--motion-easing); }
+	button:active { scale:var(--press-scale); background:var(--fill); }
 	button.chosen { color:var(--accent); }
 	button:focus-visible,.share-text:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 	.vertical { flex-direction:column; gap:8px; }
@@ -47,5 +47,4 @@
 	.vertical-fallback { position:absolute; right:0; bottom:0; width:min(260px,calc(100vw - 32px)); padding:10px; border-radius:10px; background:var(--paper); z-index:4; }
 	.vertical-control .share-message { position:absolute; right:0; bottom:100%; width:min(260px,calc(100vw - 32px)); padding:8px; border-radius:8px; background:var(--paper); color:var(--ink); z-index:4; }
 	@media (hover:hover) and (pointer:fine) { button:hover { background:var(--fill); } }
-	@media (prefers-reduced-motion:reduce) { button { transition:none; } button:active { scale:1; } }
 </style>

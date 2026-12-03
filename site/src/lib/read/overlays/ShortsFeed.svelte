@@ -5,6 +5,7 @@
 
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { stillMotion } from '../../motion.svelte';
 	import { VIDEO_PLATFORMS, type StudyVideo } from '../study';
 	import { videoTime } from '../study-items';
 	import { Icon } from '../ui';
@@ -50,7 +51,7 @@
 		const target = slides[Math.max(0, Math.min(videos.length - 1, index))];
 		if (!target) return;
 		if (keyboard) active = slides.indexOf(target);
-		const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const reduce = stillMotion();
 		feed.scrollTo({ top: target.offsetTop, behavior: keyboard || reduce ? 'instant' : 'smooth' });
 	}
 
@@ -144,7 +145,7 @@
 	.shade { position:absolute; inset:auto 0 0; height:45%; background:linear-gradient(transparent, rgb(0 0 0 / .7)); pointer-events:none; }
 	.tap-layer { position:absolute; inset:0; display:grid; place-items:center; width:100%; padding:0; border-radius:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; }
 	.big-play { display:grid; place-items:center; width:72px; height:72px; padding-left:4px; color:#fff; opacity:.9; filter:drop-shadow(0 2px 8px rgb(0 0 0 / .45)); transition:scale 120ms cubic-bezier(.23,1,.32,1); }
-	.tap-layer:active .big-play { scale:.92; }
+	.tap-layer:active .big-play { scale:var(--press-scale); }
 	.caption { position:absolute; left:14px; right:14px; bottom:14px; display:grid; gap:4px; color:#fff; pointer-events:none; text-shadow:0 1px 3px rgb(0 0 0 / .5); }
 	.channel { font:600 14px/1.3 var(--font-ui); }
 	.title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; font:400 14px/1.35 var(--font-ui); }
@@ -154,8 +155,8 @@
 	.position { color:var(--ink); font:600 13px/1 var(--font-ui); font-variant-numeric:tabular-nums; }
 	.of { color:var(--ink-2); font-weight:400; }
 	/* Same shape as the Like / Save / Share buttons beside them (StudyItemActions, vertical). */
-	.rail-button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; min-width:48px; min-height:44px; padding:8px 2px; border-radius:8px; color:var(--ink-2); text-decoration:none; transition:scale 120ms cubic-bezier(.23,1,.32,1), background-color 120ms ease; }
-	.rail-button:active { scale:.92; background:var(--fill); }
+	.rail-button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; min-width:48px; min-height:44px; padding:8px 2px; border-radius:8px; color:var(--ink-2); text-decoration:none; transition:scale 120ms cubic-bezier(.23,1,.32,1); }
+	.rail-button:active { scale:var(--press-scale); background:var(--fill); }
 	.rail-label { color:var(--ink-2); font:12px/1.2 var(--font-ui); text-align:center; }
 
 	/* Expanded: a full-bleed, TikTok-style feed. Black edge to edge; the clip fills the screen; the caption
@@ -176,7 +177,7 @@
 	.immersive .rail-button :global(svg), .immersive .rail :global(.item-actions button svg) { width:30px; height:30px; padding:0; background:none; filter:drop-shadow(0 1px 3px rgb(0 0 0 / .55)); }
 	.immersive .rail :global(.item-actions) { gap:14px; }
 	.immersive .rail :global(.item-actions button) { min-height:0; padding:0; background:none; color:#fff; font:600 12px/1.2 var(--font-ui); text-shadow:0 1px 3px rgb(0 0 0 / .6); }
-	.immersive .rail :global(.item-actions button:active) { background:none; scale:.92; }
+	.immersive .rail :global(.item-actions button:active) { background:none; scale:var(--press-scale); }
 	.immersive .rail :global(.item-actions button.chosen) { color:#fff; }
 	.immersive .rail :global(.item-actions button.chosen svg) { color:#f07a6e; }
 	.immersive .rail-label { color:#fff; font:600 12px/1.2 var(--font-ui); text-shadow:0 1px 3px rgb(0 0 0 / .6); }
@@ -186,5 +187,4 @@
 		.rail-button:hover { background:var(--fill); }
 		.immersive .rail-button:hover { background:none; }
 	}
-	@media (prefers-reduced-motion:reduce) { iframe { transition:none; } .rail-button:active, .tap-layer:active .big-play { scale:1; } }
 </style>
