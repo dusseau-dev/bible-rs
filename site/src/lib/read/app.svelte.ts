@@ -963,7 +963,7 @@ export class ReadApp {
 			return;
 		}
 		this.toasts.push({ id, text });
-		setTimeout(() => this.dismissToast(id), TOAST_MS);
+		this.#scheduleDismiss(id);
 	}
 
 	/**
@@ -973,11 +973,42 @@ export class ReadApp {
 	toastKeyed(key: string, text: string) {
 		const id = ++this.#toastId;
 		this.toasts = [...this.toasts.filter((t) => t.key !== key), { id, text, key }];
-		setTimeout(() => this.dismissToast(id), TOAST_MS);
+		this.#scheduleDismiss(id);
 	}
 
 	dismissToast(id: number) {
+		clearTimeout(this.#toastTimers.get(id)?.handle);
+		this.#toastTimers.delete(id);
 		this.toasts = this.toasts.filter((t) => t.id !== id);
+	}
+
+	/** Each toast's time left on screen; the clock stops while the tab is hidden, so none is missed. */
+	#toastTimers = new Map<number, { left: number; started: number; handle?: ReturnType<typeof setTimeout> }>();
+	#watchingVisibility = false;
+
+	#scheduleDismiss(id: number) {
+		this.#toastTimers.set(id, { left: TOAST_MS, started: 0 });
+		if (!this.#watchingVisibility && typeof document !== 'undefined') {
+			this.#watchingVisibility = true;
+			document.addEventListener('visibilitychange', () => this.#syncToastTimers());
+		}
+		this.#syncToastTimers();
+	}
+
+	/** Runs the toast clocks while the page is visible and pauses them while it is hidden. */
+	#syncToastTimers() {
+		const hidden = typeof document !== 'undefined' && document.hidden;
+		const now = Date.now();
+		for (const [id, t] of this.#toastTimers) {
+			if (hidden && t.handle !== undefined) {
+				clearTimeout(t.handle);
+				t.handle = undefined;
+				t.left -= now - t.started;
+			} else if (!hidden && t.handle === undefined) {
+				t.started = now;
+				t.handle = setTimeout(() => this.dismissToast(id), Math.max(0, t.left));
+			}
+		}
 	}
 
 	// ---------------------------------------------------------------- actions

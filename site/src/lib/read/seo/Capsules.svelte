@@ -24,9 +24,6 @@
 		border-radius: 16px;
 		background: var(--fill);
 		font: var(--type-ui-strong);
-		transition:
-			background-color var(--motion-fast),
-			color var(--motion-fast);
 	}
 
 	@media (hover: hover) and (pointer: fine) {

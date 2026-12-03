@@ -59,7 +59,6 @@
 		background: var(--field);
 		box-shadow: inset 0 0 0 1px var(--border);
 		color: var(--ink);
-		transition: box-shadow var(--motion-fast);
 	}
 
 	.field.glass {

@@ -309,8 +309,14 @@
 
 	@media (hover:hover) and (pointer:fine) { .delete:hover { background:var(--fill); } }
 
+	.delete,
+	.done {
+		transition: scale var(--motion-fast) var(--motion-easing);
+	}
+
 	.delete:active {
 		background: var(--fill-strong);
+		scale: var(--press-scale);
 	}
 
 	.status {
@@ -333,5 +339,6 @@
 
 	.done:active {
 		background-image: linear-gradient(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.14));
+		scale: var(--press-scale);
 	}
 </style>

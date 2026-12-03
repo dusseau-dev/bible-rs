@@ -271,7 +271,6 @@
 		border-radius: 10px;
 		background: var(--paper);
 		box-shadow: 0 0 0 0.5px var(--border);
-		transition: box-shadow var(--motion-fast);
 	}
 
 	@media (hover: hover) and (pointer: fine) {

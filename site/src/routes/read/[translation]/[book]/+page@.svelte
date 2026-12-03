@@ -116,7 +116,6 @@
 		background: var(--fill);
 		font: var(--type-ui-strong);
 		font-variant-numeric: tabular-nums;
-		transition: background-color var(--motion-fast);
 	}
 
 	.grid a:hover {

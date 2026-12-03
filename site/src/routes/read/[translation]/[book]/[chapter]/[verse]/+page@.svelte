@@ -159,7 +159,6 @@ document.addEventListener('click', function (e) {
 		color: var(--ink);
 		font: 500 13px/20px var(--font-ui);
 		cursor: pointer;
-		transition: background-color var(--motion-fast);
 	}
 
 	.button:hover {

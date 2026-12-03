@@ -383,7 +383,7 @@
 	.toggle,
 	.nav {
 		transition:
-			left var(--motion-slow) var(--motion-easing),
+			left calc(var(--motion-slow) * var(--motion-travel)) var(--motion-easing),
 			opacity var(--motion-slow) var(--motion-easing);
 	}
 

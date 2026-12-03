@@ -355,8 +355,11 @@ test('a sideways swipe across the cards changes category; a diagonal drag does n
 	const drag = async (dx: number, dy: number) => {
 		const box = (await content.boundingBox())!;
 		const x = box.x + box.width / 2, y = box.y + 120;
-		await content.dispatchEvent('pointerdown', { pointerType: 'touch', pointerId: 7, clientX: x, clientY: y, bubbles: true });
-		await content.dispatchEvent('pointerup', { pointerType: 'touch', pointerId: 7, clientX: x + dx, clientY: y + dy, bubbles: true });
+		const at = (type: string, f: number) => content.dispatchEvent(type, { pointerType: 'touch', pointerId: 7, isPrimary: true, clientX: x + dx * f, clientY: y + dy * f, bubbles: true });
+		await at('pointerdown', 0);
+		await at('pointermove', 0.5);
+		await at('pointermove', 1);
+		await at('pointerup', 1);
 	};
 	await drag(-60, -60);
 	await expect(folio.getByRole('button', { name: /^History/ })).toHaveAttribute('aria-pressed', 'true');
@@ -364,6 +367,90 @@ test('a sideways swipe across the cards changes category; a diagonal drag does n
 	await expect(folio.getByRole('button', { name: /^Related/ })).toHaveAttribute('aria-pressed', 'true');
 	await drag(100, 0);
 	await expect(folio.getByRole('button', { name: /^History/ })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the passage picker closes on a flick down its grip and settles back from a short slow drag', async ({ page }) => {
+	await openSwipe(page);
+	await page.getByRole('button', { name: 'Choose book and chapter' }).click();
+	const picker = page.locator('dialog.swipe-picker');
+	await expect(picker).toHaveAttribute('open', '');
+	const grip = picker.locator('.picker-grip');
+	const box = (await grip.boundingBox())!;
+	const x = box.x + box.width / 2, y = box.y + box.height / 2;
+	const at = (type: string, dy: number) => grip.dispatchEvent(type, { pointerType: 'touch', pointerId: 9, isPrimary: true, button: 0, clientX: x, clientY: y + dy, bubbles: true });
+
+	await at('pointerdown', 0);
+	await at('pointermove', 10);
+	await page.waitForTimeout(250);
+	await at('pointermove', 20);
+	await page.waitForTimeout(150);
+	await at('pointerup', 20);
+	await page.waitForTimeout(400);
+	await expect(picker).toHaveAttribute('open', '');
+	expect(await picker.evaluate(el => el.style.translate)).toBe('');
+
+	await at('pointerdown', 0);
+	await at('pointermove', 40);
+	await at('pointermove', 80);
+	await at('pointerup', 80);
+	await expect(picker).not.toHaveAttribute('open');
+	await page.getByRole('button', { name: 'Choose book and chapter' }).click();
+	await expect(picker).toHaveAttribute('open', '');
+	expect(await picker.evaluate(el => el.style.translate)).toBe('');
+});
+
+test('Reduce Motion keeps a sheet\'s fade and drops its travel; a pressed control gives way to 0.97', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await openSwipe(page);
+	const choose = page.getByRole('button', { name: 'Choose book and chapter' });
+	const box = (await choose.boundingBox())!;
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	await page.mouse.down();
+	await expect.poll(() => choose.evaluate(el => getComputedStyle(el).scale)).toBe('0.97');
+	await page.mouse.up();
+	const picker = page.locator('dialog.swipe-picker');
+	await expect(picker).toHaveAttribute('open', '');
+	const motion = await picker.evaluate(el => ({ property: getComputedStyle(el).transitionProperty, duration: getComputedStyle(el).transitionDuration }));
+	expect(motion).toEqual({ property: 'translate, opacity', duration: '0s, 0.2s' });
+});
+
+test('the study sheet closes on a flick down its header', async ({ page, isMobile }) => {
+	test.skip(!isMobile, 'The study docks as a bottom sheet only on narrow screens.');
+	await page.route('**/api/study', route => route.fulfill({ json: historyStudy() }));
+	await openSwipe(page);
+	await page.getByRole('button', { name: 'History for this verse' }).click();
+	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
+	const quote = folio.locator('.folio-header blockquote');
+	const box = (await quote.boundingBox())!;
+	const x = box.x + box.width / 2, y = box.y + box.height / 2;
+	const at = (type: string, dy: number) => quote.dispatchEvent(type, { pointerType: 'touch', pointerId: 11, isPrimary: true, button: 0, clientX: x, clientY: y + dy, bubbles: true });
+	await at('pointerdown', 0);
+	await at('pointermove', 50);
+	await at('pointermove', 100);
+	await at('pointerup', 100);
+	await expect(folio).toHaveCount(0);
+});
+
+test('Reduce Motion keeps the settings sheet\'s fade and drops its rise', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await openSwipe(page);
+	await page.getByRole('button', { name: 'Reading preferences' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Settings', exact: true });
+	await expect(sheet).toBeVisible();
+	const motion = await sheet.evaluate(el => ({ property: getComputedStyle(el).transitionProperty, duration: getComputedStyle(el).transitionDuration }));
+	expect(motion).toEqual({ property: 'opacity, translate, scale', duration: '0.2s, 0s, 0s' });
+});
+
+test('what the keyboard opens appears at once', async ({ page }) => {
+	await openSwipe(page);
+	await page.getByRole('region', { name: 'Swipe Scripture reader', exact: true }).focus();
+	await page.keyboard.press('ArrowDown');
+	await expect(page.locator('html')).toHaveAttribute('data-input', 'keyboard');
+	await page.getByRole('button', { name: 'Choose book and chapter' }).focus();
+	await page.keyboard.press('Enter');
+	const picker = page.locator('dialog.swipe-picker');
+	await expect(picker).toHaveAttribute('open', '');
+	expect(await picker.evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s, 0s');
 });
 
 test('shows publisher attribution for live passages', async ({ page }) => {

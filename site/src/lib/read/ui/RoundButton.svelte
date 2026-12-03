@@ -40,13 +40,14 @@
 		flex-shrink: 0;
 		border-radius: 50%;
 		color: var(--ink-2);
-		transition: background-color var(--motion-fast);
+		transition: scale var(--motion-fast) var(--motion-easing);
 	}
 
 	@media (hover: hover) and (pointer: fine) { .round:hover:not(:disabled) { background: var(--fill); } }
 	@media (pointer: coarse) { .round { min-width:44px; min-height:44px; } }
 
 	.round:active:not(:disabled) {
+		scale: var(--press-scale);
 		background: var(--fill-strong);
 	}
 

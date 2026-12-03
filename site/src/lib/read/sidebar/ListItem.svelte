@@ -57,7 +57,6 @@
 		padding: 10px 12px;
 		border-radius: 10px;
 		text-align: left;
-		transition: background-color 100ms;
 	}
 
 	@media (hover: hover) and (pointer: fine) {

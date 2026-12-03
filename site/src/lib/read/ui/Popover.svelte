@@ -140,30 +140,24 @@
 		outline: none;
 		color: var(--ink);
 		font: var(--type-ui);
-		animation: pop var(--motion-fast) var(--motion-easing);
+		/* Grows from the side facing its trigger. Transitions, so an interrupted open doesn't restart. */
+		transform-origin: top center;
+		transition:
+			opacity var(--motion-base) var(--motion-easing),
+			scale calc(var(--motion-base) * var(--motion-travel)) var(--motion-easing);
+		@starting-style {
+			opacity: 0;
+			scale: 0.97;
+		}
+	}
+
+	.popover[data-side='top'] {
+		transform-origin: bottom center;
 	}
 
 	.frame {
 		background: var(--surface);
 		border-radius: var(--radius);
 		box-shadow: var(--shadow-popover);
-	}
-
-	@keyframes pop {
-		from {
-			opacity: 0;
-			transform: translateY(-2px);
-		}
-	}
-
-	.popover[data-side='top'] {
-		animation-name: pop-up;
-	}
-
-	@keyframes pop-up {
-		from {
-			opacity: 0;
-			transform: translateY(2px);
-		}
 	}
 </style>
