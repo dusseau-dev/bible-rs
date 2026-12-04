@@ -3,11 +3,17 @@
 	import { getApp, type ReaderHandle } from '../app.svelte';
 	import { BOOKS, bookOf } from '../books';
 	import { Icon } from '../ui';
-	import type { Category } from '../study-items';
-	import { CHAPTERS, type VerseRef } from '../core';
+	import { CHAPTERS, type HighlightColor, type VerseRef } from '../core';
 	import SettingsSheet from '../settings/SettingsSheet.svelte';
 	import ScholarlyFolio from '../overlays/ScholarlyFolio.svelte';
-	import QuickStudy from '../overlays/QuickStudy.svelte';
+	import Lens, { type AnswerRequest } from './verse-actions/lens/Lens.svelte';
+	import Marked from './verse-actions/lens/Marked.svelte';
+	import { Paint, type Span } from './verse-actions/lens/paint.svelte';
+	import { verseParts, sourceSpan, displaySpan } from './verse-actions/lens/offsets';
+	import AnswerCard from './verse-actions/AnswerCard.svelte';
+	import Extra from './verse-actions/Extra.svelte';
+	import Sheet from './verse-actions/Sheet.svelte';
+	import type { StudyPassage } from '../study';
 	import ScriptureRuns from '../seo/Runs.svelte';
 	import Toasts from '../overlays/Toasts.svelte';
 	import LiveNotice from '../reader/LiveNotice.svelte';
@@ -22,11 +28,10 @@
 	let systemDark = $state(false);
 	const appearance = $derived(app.settings.themeSystem ? (systemDark ? 'dark' : 'light') : app.settings.theme);
 	let active = $state(0);
-	let feed: HTMLElement;
+	let feed = $state<HTMLElement>(null!);
 	let picker: HTMLDialogElement;
 	let notes: HTMLDialogElement;
 	let notesExpanded = $state(false);
-	let keyboardInteraction = $state(false);
 	let bookQuery = $state('');
 	let chapterPick = $state(initial - firstBook.firstChapter + 1);
 	let pickerBookIndex = $state(firstBook.index);
@@ -39,16 +44,28 @@
 	let pending = $state<{ chapter: number; verse: number } | null>({ chapter: initial - firstBook.firstChapter + 1, verse: untrack(() => initialVerse) });
 	let surface: HTMLDivElement;
 	let researchTrigger: HTMLButtonElement | null = null;
-	/** Study, Ask, Save and Reflect stay folded behind one button so the verse gets the screen. */
-	let actionsOpen = $state(false);
-	let verseTools: HTMLDivElement | undefined = $state();
-	let actionsToggle: HTMLButtonElement | undefined = $state();
-	const researchActions = [
-		{ category: 'history', label: 'History', icon: 'landmark' },
-		{ category: 'testimonials', label: 'Testimonies', icon: 'quote' },
-		{ category: 'academic', label: 'Academia', icon: 'graduation' },
-		{ category: 'videos', label: 'Shorts', icon: 'video' }
-	] as const;
+	let lens = $state<Lens>();
+	let lensOpen = $state(false);
+	let lensWasOpen = false;
+
+	function onPointerDown() {
+		lensWasOpen = lensOpen;
+		document.documentElement.dataset.input = 'pointer';
+	}
+
+	function onKeyboardInput() {
+		document.documentElement.dataset.input = 'keyboard';
+	}
+	let showHint = $state(false);
+	let seenHint = $state(false);
+	const hintKey = 'bible.read.swipe-selection-hint';
+	const paint = new Paint();
+	let verseTrigger = $state<HTMLButtonElement>();
+	let answer = $state.raw<{ request: AnswerRequest; passage: StudyPassage; reference: string } | null>(null);
+	const starters = {
+		word: ['Why this word here?', 'Where does it come from?', 'Where else is it used?'],
+		passage: ['Who is speaking here?', 'Why does it matter?', 'Where else is this said?']
+	};
 
 	const book = $derived(BOOKS[bookIndex]);
 	const translation = $derived(app.settings.translation);
@@ -62,7 +79,7 @@
 				number: v.number,
 				runs: v.runs.filter(r => !r.number),
 				highlights: marks.get(v.number)?.highlights ?? [],
-				text: v.runs.filter(r => !r.number).map(r => r.text).join('').trim()
+				text: v.runs.filter(r => !r.number).map(r => r.text).join('')
 			})) };
 		});
 	});
@@ -79,7 +96,31 @@
 	const stepCount = $derived(mode === 'verses' ? current?.total ?? 36 : book.chapters);
 	const indexPosition = $derived(stepCount > 1 ? (step - 1) / (stepCount - 1) : 0);
 	const filteredBooks = $derived(BOOKS.filter(b => b.name.toLowerCase().includes(bookQuery.toLowerCase())));
-	const overlayOpen = $derived(Boolean(app.studyPassage || app.selectionAction || app.settingsTab));
+	const overlayOpen = $derived(Boolean(app.studyPassage || answer || app.settingsTab));
+	const parts = $derived(verseParts(current?.runs ?? []));
+	$effect(() => {
+		paint.marks = (current?.highlights ?? []).flatMap((highlight, id) => {
+			const span = displaySpan(parts, highlight);
+			return span ? [{ ...span, id, color: highlight.color, note: '' }] : [];
+		});
+	});
+
+	function dismissHint() {
+		seenHint = true;
+		showHint = false;
+		try { localStorage.setItem(hintKey, '1'); } catch { /* Dismiss for this session when storage is unavailable. */ }
+	}
+
+	$effect(() => {
+		if (lensOpen || answer) {
+			if (!seenHint) dismissHint();
+			return;
+		}
+		if (seenHint || mode !== 'verses' || !current || overlayOpen) return;
+		const show = setTimeout(() => showHint = true, 1400);
+		const hide = setTimeout(dismissHint, 10400);
+		return () => { clearTimeout(show); clearTimeout(hide); showHint = false; };
+	});
 	$effect(() => {
 		if (overlayOpen || !researchTrigger) return;
 		const trigger = researchTrigger;
@@ -143,7 +184,7 @@
 		void appearance;
 		if (!surface) return;
 		const suppress = document.createElement('style');
-		suppress.textContent = '.swipe-prototype *, .swipe-prototype *::before, .swipe-prototype *::after, .quick-study, .quick-study * { transition: none !important; }';
+		suppress.textContent = '.swipe-prototype *, .swipe-prototype *::before, .swipe-prototype *::after { transition: none !important; }';
 		document.head.append(suppress);
 		void surface.offsetHeight;
 		const frame = requestAnimationFrame(() => {
@@ -154,22 +195,10 @@
 		return () => { cancelAnimationFrame(frame); suppress.remove(); };
 	});
 
-	// QuickStudy portals to body; carry this preview's chosen theme into its sheet.
-	$effect(() => {
-		void appearance;
-		if (!app.selectionAction) return;
-		void tick().then(() => {
-			const panel = document.querySelector<HTMLElement>('.quick-study');
-			if (!panel || !surface) return;
-			const theme = getComputedStyle(surface);
-			for (const token of ['--paper', '--surface', '--ink', '--ink-2', '--border', '--field', '--fill', '--accent', '--on-accent', '--separator', '--selection', '--shadow-popover']) panel.style.setProperty(token, theme.getPropertyValue(token));
-		});
-	});
-
 	function onscroll() {
 		if (pending || !feed.clientHeight) return;
 		const index = Math.max(0, Math.min(cards.length - 1, Math.round(feed.scrollTop / feed.clientHeight)));
-		if (index !== active) { active = index; hasNavigated = true; actionsOpen = false; syncLocation(); }
+		if (index !== active) { active = index; hasNavigated = true; lens?.close(); syncLocation(); }
 	}
 
 	function move(step: number, smooth = true) {
@@ -179,6 +208,7 @@
 
 	async function switchMode(next: typeof mode) {
 		if (mode === next) return;
+		lens?.close();
 		const chapter = current?.chapter ?? chapterPick;
 		const verse = current?.verse ?? 1;
 		mode = next;
@@ -186,21 +216,51 @@
 		position(chapter, verse);
 	}
 
-	function select() {
-		if (!current) return;
-		app.setSelection({ book: bookIndex, chapter: current.chapter, verse: current.verse });
+	function deeper(trigger?: HTMLButtonElement) {
+		if (!currentVerse) return;
+		researchTrigger = trigger ?? verseTrigger ?? null;
+		app.setSelection(currentVerse);
+		app.dispatch({ type: 'goDeeper' });
 	}
 
-	function deeper(category: Category | 'all', trigger?: HTMLButtonElement) {
-		researchTrigger = trigger ?? null;
-		select();
-		app.dispatch({ type: 'goDeeper', category });
+	function openVerse() {
+		if (current?.text) lens?.openOn({ start: 0, end: current.text.length });
 	}
 
-	function ask(kind: 'ask' | 'define' = 'ask', trigger?: HTMLButtonElement) {
-		researchTrigger = trigger ?? null;
-		select();
-		app.selectionAction = kind;
+	function tapVerse(event: MouseEvent) {
+		const target = event.target;
+		if (!(target instanceof Element) || !target.closest('[data-lens-text]') || event.defaultPrevented || lensWasOpen) return;
+		if (getSelection()?.isCollapsed) openVerse();
+	}
+
+	function showAnswer(request: AnswerRequest) {
+		if (!currentVerse) return;
+		const { book, chapter, verse } = currentVerse;
+		researchTrigger = verseTrigger ?? null;
+		answer = { request, reference, passage: { book, chapter, firstVerse: verse, lastVerse: verse } };
+	}
+
+	function closeAnswer() {
+		paint.pending = null;
+		answer = null;
+	}
+
+	function highlight(span: Span, color: HighlightColor | null) {
+		const range = sourceSpan(parts, span);
+		if (!currentVerse || !range) return;
+		const verse = currentVerse;
+		if (app.isLive(translation)) app.setSelection(verse);
+		else app.selectWords({ column: 0, translation, span: { ...range, first: verse, last: verse } });
+		app.dispatch({ type: 'highlight', color });
+		app.setSelection(null);
+		app.saveStudyNow();
+		if (color) void tick().then(() => {
+			if (currentVerse?.verse !== verse.verse || currentVerse.book !== verse.book || currentVerse.chapter !== verse.chapter) return;
+			const fresh = paint.marks.find((mark) => mark.color === color && mark.start <= span.start && mark.end >= span.end);
+			if (!fresh) return;
+			paint.fresh = fresh.id;
+			setTimeout(() => { if (paint.fresh === fresh.id) paint.fresh = null; }, 520);
+		});
 	}
 
 	function toggleSave() {
@@ -256,9 +316,7 @@
 	}
 
 	function keydown(event: KeyboardEvent) {
-		keyboardInteraction = true;
-		if (event.key === 'Escape' && actionsOpen) { actionsOpen = false; actionsToggle?.focus(); return; }
-		if (overlayOpen || picker?.open || notes?.open || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+		if (event.defaultPrevented || lensOpen || overlayOpen || picker?.open || notes?.open || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
 		if (event.target instanceof HTMLElement && event.target.closest('.long-verse')) return;
 		if (event.key === 'ArrowDown' || event.key === 'PageDown') { event.preventDefault(); move(1, false); }
 		if (event.key === 'ArrowUp' || event.key === 'PageUp') { event.preventDefault(); move(-1, false); }
@@ -275,6 +333,7 @@
 			markerRect: () => null
 		};
 		app.reader = handle;
+		try { seenHint = localStorage.getItem(hintKey) === '1'; } catch { /* Storage is optional for the hint. */ }
 		const media = matchMedia('(prefers-color-scheme: dark)');
 		const syncTheme = () => systemDark = media.matches;
 		syncTheme(); media.addEventListener('change', syncTheme);
@@ -283,20 +342,17 @@
 		document.addEventListener('visibilitychange', visibility);
 		const resize = new ResizeObserver(() => { if (feed && current) feed.scrollTop = active * feed.clientHeight; });
 		if (feed) resize.observe(feed);
-		return () => { if (app.reader === handle) app.reader = null; saveReflection(); window.removeEventListener('pagehide', saveReflection); document.removeEventListener('visibilitychange', visibility); resize.disconnect(); media.removeEventListener('change', syncTheme); app.studyPassage = null; app.selectionAction = null; };
+		return () => { if (app.reader === handle) app.reader = null; delete document.documentElement.dataset.input; saveReflection(); window.removeEventListener('pagehide', saveReflection); document.removeEventListener('visibilitychange', visibility); resize.disconnect(); media.removeEventListener('change', syncTheme); app.studyPassage = null; };
 	});
 
 	const chapterTitle = (n: number) => bookIndex === 42 ? ({ 1: 'In the beginning', 2: 'Water into wine', 3: 'A love without limit', 4: 'Living water', 5: 'Rise, and walk', 6: 'The bread of life', 7: 'Rivers of living water', 8: 'The light of the world', 9: 'Now I see', 10: 'The good shepherd', 11: 'The resurrection and the life', 12: 'A grain of wheat', 13: 'Love one another', 14: 'Let not your heart be troubled', 15: 'Abide in me', 16: 'Take heart', 17: 'That they may be one', 18: 'The garden and the trial', 19: 'It is finished', 20: 'He is risen', 21: 'Feed my sheep' } as Record<number, string>)[n] : `Chapter ${n}`;
 </script>
 
-<svelte:window onkeydown={keydown} onpointerdown={event => {
-	keyboardInteraction = false;
-	if (actionsOpen && !verseTools?.contains(event.target as Node)) actionsOpen = false;
-}} />
+<svelte:window onkeydown={keydown} onkeydowncapture={onKeyboardInput} onpointerdowncapture={onPointerDown} />
 
-<div class="swipe-prototype" class:keyboard-interaction={keyboardInteraction} data-theme-preview={appearance} bind:this={surface}>
+<div class="swipe-prototype" data-theme-preview={appearance} bind:this={surface}>
 	<div class="swipe-device">
-		<div class="prototype-reader" class:verse-mode={mode === 'verses'} inert={overlayOpen}>
+		<div class="prototype-reader" class:verse-mode={mode === 'verses'} class:lensing={lensOpen} inert={overlayOpen}>
 			<header class="swipe-header">
 				<div class="reading-mode" role="group" aria-label="Reading mode">
 					<button aria-pressed={mode === 'verses'} onclick={() => switchMode('verses')}>Verse</button>
@@ -306,16 +362,16 @@
 			</header>
 
 			<!-- Native scrolling owns the gesture, momentum, and interruption. -->
-			<!-- Keyboard users need to focus this scroll region. -->
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-			<div class="scripture-feed" bind:this={feed} onscroll={onscroll} role="region" aria-label="Swipe Scripture reader" tabindex="0" class:chapter-view={mode === 'chapters'}>
+			<!-- Keyboard users can focus the scroll region and use the separate Ask button. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+			<div class="scripture-feed" bind:this={feed} onscroll={onscroll} onclick={tapVerse} role="region" aria-label="Swipe Scripture reader" tabindex="0" class:chapter-view={mode === 'chapters'}>
 				{#each cards as card, index (`${mode}:${bookIndex}:${card.chapter}:${card.verse}`)}
 					<article class="scripture-screen" aria-label="{book.name} {card.chapter}{mode === 'verses' ? `:${card.verse}` : ''}" aria-hidden={index !== active} inert={index !== active}>
 						{#if mode === 'verses'}
 							<!-- Long verses need their own keyboard-scroll target. -->
 							<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 							<div class="verse-composition" class:long-verse={card.text.length > 240} class:short-verse={card.text.length < 90} role="region" aria-label="Verse text" tabindex={card.text.length > 240 && index === active ? 0 : -1}>
-								<blockquote><ScriptureRuns runs={card.runs} highlights={card.highlights} redLetters={app.settings.typo.redLetters} /></blockquote>
+								<blockquote data-lens-text>{#if index === active}<Marked text={card.text} {parts} {paint} redLetters={app.settings.typo.redLetters} />{:else}<ScriptureRuns runs={card.runs} highlights={card.highlights} redLetters={app.settings.typo.redLetters} />{/if}</blockquote>
 								<button class="verse-reference" onclick={openPicker} aria-label="Choose book and chapter">{book.name} {card.chapter}:{card.verse}<Icon name="chevron-down" size={12} /></button>
 								{#if app.isLive(translation)}<LiveNotice index={book.firstChapter + card.chapter - 1} />{/if}
 							</div>
@@ -331,23 +387,17 @@
 			{#if !hasNavigated && mode === 'verses'}<span class="first-swipe-cue"><Icon name="chevron-up" size={12} />Swipe to continue</span>{/if}
 
 			{#if mode === 'verses'}
-				<div class="verse-bar">
-					<nav class="research-shortcuts" aria-label="Explore this verse">
-						{#each researchActions as action}
-							<button aria-label="{action.label} for this verse" title={action.label} onclick={event => deeper(action.category, event.currentTarget)} disabled={!current}><Icon name={action.icon} size={20} /></button>
-						{/each}
-					</nav>
-					<div class="verse-tools" bind:this={verseTools}>
-						<!-- Overlays return focus to the toggle: the action that opened them folds away. -->
-						<div class="passage-actions" class:open={actionsOpen} id="passage-actions" role="group" aria-label="Passage interactions">
-							<button class="primary-action" onclick={() => { actionsOpen = false; deeper('all', actionsToggle); }} aria-label="Study this verse" disabled={!current}><span>Study</span><Icon name="search" size={20} /></button>
-							<button onclick={() => { actionsOpen = false; ask('ask', actionsToggle); }} aria-label="Ask about this passage" disabled={!current}><span>Ask</span><Icon name="quote" size={20} /></button>
-							<button aria-label={isSaved ? 'Unsave passage' : 'Save passage'} aria-pressed={isSaved} onclick={toggleSave} disabled={!current}><span>{isSaved ? 'Saved' : 'Save'}</span><Icon name={isSaved ? 'bookmark-fill' : 'bookmark'} size={20} /></button>
-							<button aria-label="Reflect on this verse" aria-pressed={hasReflection} onclick={() => { actionsOpen = false; openNote(actionsToggle); }} disabled={!current}><span>Reflect</span><Icon name="note" size={20} /></button>
-						</div>
-						<button class="tools-toggle" bind:this={actionsToggle} aria-label="Verse actions" aria-expanded={actionsOpen} aria-controls="passage-actions" onclick={() => actionsOpen = !actionsOpen} disabled={!current}><Icon name="plus" size={20} /></button>
+				<div class="verse-controls" inert={lensOpen}>
+					<div class="verse-rail" role="group" aria-label="Passage interactions">
+						<button type="button" aria-label={isSaved ? 'Unsave passage' : 'Save passage'} aria-pressed={isSaved} onclick={toggleSave} disabled={!current}><Icon name={isSaved ? 'bookmark-fill' : 'bookmark'} size={28} /></button>
+						<button type="button" aria-label="Reflect on this verse" aria-pressed={hasReflection} onclick={(event) => openNote(event.currentTarget)} disabled={!current}><Icon name="note" size={28} /></button>
 					</div>
+					<button type="button" class="verse-pill verse-ask" bind:this={verseTrigger} onclick={openVerse} disabled={!current}>Ask about {reference}</button>
+					<button type="button" class="verse-pill" onclick={(event) => deeper(event.currentTarget)} disabled={!current}><Extra name="deeper" size={18} />Go deeper</button>
 				</div>
+				{#if showHint && !overlayOpen}
+					<div class="verse-hint"><span role="status">Tap the verse to ask about it, or select a few words.</span><button type="button" aria-label="Dismiss selection hint" onclick={dismissHint}><Icon name="close" size={14} /></button></div>
+				{/if}
 			{:else}
 				<button class="focus-verse" onclick={() => switchMode('verses')} disabled={!current}><Icon name="text-size" size={18} /><span>Focus a verse</span></button>
 			{/if}
@@ -355,10 +405,21 @@
 				{#if step !== 1}<span class="index-start" aria-hidden="true">1</span>{/if}<span class="index-current" aria-hidden="true">{step}</span>{#if step !== stepCount}<span class="index-end" aria-hidden="true">{stepCount}</span>{/if}
 			</div>
 		</div>
-		{#if overlayOpen}<button class="research-scrim" aria-label="Return to reading" onclick={() => { app.studyPassage = null; app.selectionAction = null; app.settingsTab = null; }}></button>{/if}
+		{#if mode === 'verses' && current && !app.studyPassage && !app.settingsTab}
+			<Lens bind:this={lens} scope={feed} {reference} text={current.text} {paint} {starters} bind:open={lensOpen}
+				onanswer={showAnswer} ondeeper={() => deeper()} onhighlight={highlight} onnote={() => openNote(verseTrigger)} />
+		{/if}
+		{#if answer}
+			{@const session = answer}
+			<Sheet label="Answer about {session.reference}" onclose={closeAnswer}>
+				{#snippet children(close)}
+					<AnswerCard asked={session.request} passage={session.passage} reference={session.reference} ondelete={close} />
+				{/snippet}
+			</Sheet>
+		{/if}
+		{#if app.studyPassage || app.settingsTab}<button class="research-scrim" aria-label="Return to reading" onclick={() => { app.studyPassage = null; app.settingsTab = null; }}></button>{/if}
 		<div class="prototype-overlays">
 			{#if app.studyPassage}<ScholarlyFolio immersive quoteRuns={current?.runs ?? []} quoteHighlights={current?.highlights ?? []} {reference} />{/if}
-			{#if app.selectionAction}<QuickStudy immersive quoteRuns={current?.runs ?? []} quoteHighlights={current?.highlights ?? []} {reference} />{/if}
 			{#if app.settingsTab}<SettingsSheet />{/if}
 		</div>
 		<Toasts />

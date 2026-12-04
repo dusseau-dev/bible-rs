@@ -1,5 +1,7 @@
 # bible-rs: notes for agents
 
+Before building or changing UI, read [DESIGN.md](DESIGN.md).
+
 ## Licensing
 
 - Code is MIT ([LICENSE](LICENSE)), wherever it lives.

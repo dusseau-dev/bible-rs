@@ -44,6 +44,11 @@ bookmark/note library in both readers and are included in study backups. Researc
 saves are remembered with browser preferences; those preferences are not part of study exports
 or synchronized across devices. Failed research-choice writes show an error and keep the previous state.
 
+In Swipe's Verse mode, tap a verse or select words to open the passage actions. Choose **Ask** to
+open the question field, then use **Research this question** on its answer card for additional
+sources. **Go deeper** opens the prepared study for the verse. Use the bookmark and note buttons
+on the right to save the passage or reflect on it.
+
 Rollback: retain the last verified **authenticated** deployment and its environment configuration.
 If this is the first private deployment, disable its public URL while repairing it; rolling back to
 an older unauthenticated build would reopen access. No existing library data is migrated or deleted.

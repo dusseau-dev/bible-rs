@@ -1,13 +1,19 @@
 import { test, expect, type Page } from '@playwright/test';
 import { existsSync, readFileSync, mkdirSync, chmodSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { StudyResult } from '../src/lib/read/study';
+import type { StudyRequest, StudyResult } from '../src/lib/read/study';
 
 const authFile = resolve('playwright/.auth/qa-user.json');
 test.use({ serviceWorkers: 'block', actionTimeout: 10_000 });
 
 test.beforeEach(async ({ page, context }) => {
 	if (existsSync(authFile)) await context.addCookies(JSON.parse(readFileSync(authFile, 'utf8')).cookies);
+	await context.addInitScript(() => {
+		if (!location.pathname.startsWith('/read')) return;
+		const key = 'bible.read.settings';
+		const settings = JSON.parse(localStorage.getItem(key) ?? '{}');
+		if (!settings.onboarded) localStorage.setItem(key, JSON.stringify({ ...settings, onboarded: true }));
+	});
 	await page.goto('/read/kjv/john/3');
 	if (new URL(page.url()).pathname === '/sign-in') {
 		await page.getByLabel('Email', { exact: true }).fill('mark@dusseauand.com');
@@ -15,13 +21,6 @@ test.beforeEach(async ({ page, context }) => {
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 	}
 	await expect(page.locator('.window')).toHaveAttribute('aria-busy', 'false');
-	await page.goto('/read');
-	await expect(page.locator('.window')).toHaveAttribute('aria-busy', 'false');
-	const welcome = page.getByRole('dialog', { name: 'Welcome to Bible' });
-	if (await welcome.isVisible()) {
-		await welcome.getByRole('button', { name: 'Continue', exact: true }).click();
-		await welcome.getByRole('button', { name: 'Continue', exact: true }).click();
-	}
 	await page.goto('/read/kjv/john/3');
 	await expect(page.locator('.window')).toHaveAttribute('aria-busy', 'false');
 	mkdirSync(resolve('playwright/.auth'), { recursive: true, mode: 0o700 });
@@ -37,11 +36,13 @@ async function openSwipe(page: Page) {
 	await expect(page.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:16');
 }
 
-/** Study, Ask, Save and Reflect sit behind the verse-actions button; this opens it if it's closed. */
-async function verseAction(page: Page, name: string) {
-	const toggle = page.getByRole('button', { name: 'Verse actions', exact: true });
-	if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+function verseAction(page: Page, name: string) {
 	return page.getByRole('button', { name, exact: true });
+}
+
+async function openHistory(page: Page) {
+	await verseAction(page, 'Go deeper').click();
+	await page.getByRole('dialog', { name: 'Go deeper passage study' }).getByRole('group', { name: 'Show category' }).getByRole('button', { name: /^History/ }).click();
 }
 
 test('opens in the swipe reader by default, even over a save from when Page was the default', async ({ page }) => {
@@ -56,33 +57,101 @@ test('opens in the swipe reader by default, even over a save from when Page was 
 
 test('opens the production swipe reader at a linked verse', async ({ page }) => {
 	await openSwipe(page);
-	const toggle = page.getByRole('button', { name: 'Verse actions', exact: true });
-	const save = page.getByRole('button', { name: 'Save passage', exact: true });
-	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-	await expect(save).toBeHidden();
-	await toggle.click();
-	await expect(save).toBeVisible();
+	for (const name of ['Save passage', 'Reflect on this verse']) {
+		const button = verseAction(page, name);
+		await expect(button).toBeVisible();
+		await expect(button).toHaveText('');
+		await expect(button.locator('svg')).toBeVisible();
+		const target = await button.boundingBox();
+		expect(target!.width).toBeGreaterThanOrEqual(48);
+		expect(target!.height).toBeGreaterThanOrEqual(48);
+	}
+	await expect(verseAction(page, 'Go deeper')).toBeVisible();
+	await expect(verseAction(page, 'Research this question')).toBeHidden();
+	await expect(page.getByRole('textbox', { name: 'Your question about the selected passage' })).toBeHidden();
+	await page.locator('.scripture-screen[aria-hidden="false"] blockquote').click();
+	const lens = page.getByRole('toolbar', { name: 'Actions for the selection' });
+	await expect(lens.getByRole('button', { name: 'Ask', exact: true })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Your question about the selected passage' })).toBeHidden();
 	await page.keyboard.press('Escape');
-	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-	await expect(save).toBeHidden();
-	await expect(page.getByRole('button', { name: 'Shorts for this verse', exact: true })).toBeVisible();
+	await expect(lens).toBeHidden();
+});
+
+test('asks about the exact selected words and researches that question only on request', async ({ page }) => {
+	const requests: StudyRequest[] = [];
+	await page.route('**/api/study', async (route) => {
+		const request = route.request().postDataJSON() as StudyRequest;
+		requests.push(request);
+		await route.fulfill({ json: {
+			reference: 'John 3:16', passageText: '', contextText: '',
+			sources: [{ id: 'verse', title: 'John 3:16', kind: 'scripture' }],
+			claims: [], terms: [], guide: [], videos: [], papers: [], testimonials: [],
+			answer: { text: request.research ? 'Here is the additional context.' : 'The verse describes how God loved.', sourceIds: ['verse'] }
+		} });
+	});
+	await openSwipe(page);
+	await selectVerseWords(page, 'so loved');
+	const lens = page.getByRole('toolbar', { name: 'Actions for the selection' });
+	await lens.getByRole('button', { name: 'Ask', exact: true }).click();
+	await page.getByRole('textbox', { name: 'Your question about the selected passage' }).fill('What does “so” add here?');
+	await page.getByRole('dialog', { name: 'Ask about the selection' }).getByRole('button', { name: 'Ask', exact: true }).click();
+	const answer = page.getByRole('dialog', { name: 'Answer about John 3:16' });
+	await expect(answer.getByText('The verse describes how God loved.')).toBeVisible();
+	expect(requests).toHaveLength(1);
+	expect(requests[0]).toMatchObject({ mode: 'ask', focus: 'so loved', question: 'What does “so” add here?' });
+	await answer.getByRole('button', { name: 'Research this question' }).click();
+	await expect(answer.getByText('Here is the additional context.')).toBeVisible();
+	expect(requests).toHaveLength(2);
+	expect(requests[1]).toMatchObject({ mode: 'ask', research: true, focus: 'so loved', question: requests[0].question });
+	await answer.getByRole('button', { name: 'Close' }).click();
+	await verseAction(page, 'Go deeper').click();
+	await expect(page.getByRole('dialog', { name: 'Go deeper passage study' }).getByText('Prepared for this verse', { exact: false })).toBeVisible();
+	await expect.poll(() => requests[2]?.mode).toBe('open');
+	expect(requests[2].question).toBeUndefined();
+});
+
+async function selectVerseWords(page: Page, phrase: string) {
+	await page.locator('.scripture-screen[aria-hidden="false"] blockquote').evaluate((element, text) => {
+		const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+		let node: Node | null;
+		while ((node = walker.nextNode())) {
+			const start = node.textContent?.indexOf(text) ?? -1;
+			if (start < 0) continue;
+			getSelection()!.setBaseAndExtent(node, start, node, start + text.length);
+			return;
+		}
+		throw new Error(`Could not select "${text}"`);
+	}, phrase);
+}
+
+test('keeps a selected highlight after reload and removes only those words', async ({ page }) => {
+	await openSwipe(page);
+	await selectVerseWords(page, 'so loved');
+	await page.getByRole('button', { name: 'Highlight', exact: true }).click();
+	const mark = page.locator('.scripture-screen[aria-hidden="false"] mark[data-h]');
+	await expect(mark).toHaveText('so loved');
+	await page.reload();
+	await expect(mark).toHaveText('so loved');
+	await mark.click();
+	await page.getByRole('button', { name: 'Remove highlight', exact: true }).click();
+	await expect(mark).toHaveCount(0);
 });
 
 test('keeps saved passages and reflections after reload and reopening', async ({ page, context }) => {
 	await openSwipe(page);
-	await (await verseAction(page, 'Save passage')).click();
-	await (await verseAction(page, 'Reflect on this verse')).click();
+	await verseAction(page, 'Save passage').click();
+	await verseAction(page, 'Reflect on this verse').click();
 	await page.getByRole('textbox', { name: 'What stays with you?' }).fill('A reflection kept across reader modes.');
 	await page.getByRole('button', { name: 'Save reflection' }).click();
 	await page.reload();
-	await expect(await verseAction(page, 'Unsave passage')).toHaveAttribute('aria-pressed', 'true');
-	await (await verseAction(page, 'Reflect on this verse')).click();
+	await expect(verseAction(page, 'Unsave passage')).toHaveAttribute('aria-pressed', 'true');
+	await verseAction(page, 'Reflect on this verse').click();
 	await expect(page.getByRole('textbox', { name: 'What stays with you?' })).toHaveValue('A reflection kept across reader modes.');
 	await page.getByRole('button', { name: 'Back to reading', exact: true }).click();
 	await page.close();
 	const reopened = await context.newPage();
 	await reopened.goto('/read');
-	await expect(await verseAction(reopened, 'Unsave passage')).toHaveAttribute('aria-pressed', 'true');
+	await expect(verseAction(reopened, 'Unsave passage')).toHaveAttribute('aria-pressed', 'true');
 	await expect(reopened.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:16');
 	await reopened.goto('/read/kjv/john/3?reader=page#v16');
 	await expect(reopened.locator('#v16 [data-marker="bookmark"]')).toBeVisible();
@@ -119,12 +188,12 @@ test('keeps research-item likes and saves after reloading', async ({ page }) => 
 	};
 	await page.route('**/api/study', route => route.fulfill({ json: result }));
 	await openSwipe(page);
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	let folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
 	await folio.getByRole('button', { name: 'Like Water and travel', exact: true }).click();
 	await folio.getByRole('button', { name: 'Save Water and travel', exact: true }).click();
 	await page.reload();
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
 	await expect(folio.getByRole('button', { name: 'Unlike Water and travel', exact: true })).toHaveAttribute('aria-pressed', 'true');
 	await expect(folio.getByRole('button', { name: 'Unsave Water and travel', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -168,19 +237,19 @@ test('remembers a swiped verse and navigating to another book', async ({ page })
 
 test('persists reflection edits on closing and removes saved data deliberately', async ({ page }) => {
 	await openSwipe(page);
-	await (await verseAction(page, 'Save passage')).click();
-	await (await verseAction(page, 'Unsave passage')).click();
-	await (await verseAction(page, 'Reflect on this verse')).click();
+	await verseAction(page, 'Save passage').click();
+	await verseAction(page, 'Unsave passage').click();
+	await verseAction(page, 'Reflect on this verse').click();
 	await page.getByRole('textbox', { name: 'What stays with you?' }).fill('A reflection saved when I return to reading.');
 	await page.getByRole('button', { name: 'Back to reading', exact: true }).click();
 	await page.reload();
-	await expect(await verseAction(page, 'Save passage')).toHaveAttribute('aria-pressed', 'false');
-	await (await verseAction(page, 'Reflect on this verse')).click();
+	await expect(verseAction(page, 'Save passage')).toHaveAttribute('aria-pressed', 'false');
+	await verseAction(page, 'Reflect on this verse').click();
 	await expect(page.getByRole('textbox', { name: 'What stays with you?' })).toHaveValue('A reflection saved when I return to reading.');
 	await page.getByRole('textbox', { name: 'What stays with you?' }).fill('');
 	await page.getByRole('button', { name: 'Save reflection', exact: true }).click();
 	await page.reload();
-	await expect(await verseAction(page, 'Reflect on this verse')).toHaveAttribute('aria-pressed', 'false');
+	await expect(verseAction(page, 'Reflect on this verse')).toHaveAttribute('aria-pressed', 'false');
 });
 
 
@@ -201,17 +270,17 @@ test('reopening a study shows it at once without fetching again, also after a re
 	const requests = studyRequests(page);
 	await openSwipe(page);
 	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
 	await folio.getByRole('button', { name: 'Back to reading' }).click();
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
 	await expect(folio.locator('.placeholder')).toHaveCount(0);
 	await folio.getByRole('button', { name: /^Academia/ }).click();
 	expect(requests).toHaveLength(1);
 	await page.reload();
 	await expect(page.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:16');
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
 	expect(requests).toHaveLength(1);
 });
@@ -223,10 +292,10 @@ test('a failed study is fetched again when reopened [story 1 AC-5]', async ({ pa
 		: route.fulfill({ json: historyStudy() }));
 	await openSwipe(page);
 	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	await expect(folio.getByRole('alert')).toContainText('temporarily unavailable');
 	await folio.getByRole('button', { name: 'Back to reading' }).click();
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
 	expect(calls).toBe(2);
 });
@@ -236,10 +305,10 @@ test('a kept study past its refresh time stays on screen while it refreshes in t
 	const requests = studyRequests(page);
 	await openSwipe(page);
 	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
 	await folio.getByRole('button', { name: 'Back to reading' }).click();
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	await expect(folio.getByText('Fresh water shaped routes and settlements.')).toBeVisible();
 	await expect(folio.locator('.placeholder')).toHaveCount(0);
 	await expect.poll(() => requests.length).toBe(2);
@@ -260,7 +329,7 @@ test('while a study loads, placeholder cards and pending tabs replace "Reading t
 	});
 	await openSwipe(page);
 	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	await expect(folio.locator('.placeholder')).toHaveCount(3);
 	await expect(folio.getByText('Reading the sources')).toHaveCount(0);
 	await expect(folio.getByRole('button', { name: /^History/ }).locator('.pending')).toBeVisible();
@@ -276,7 +345,7 @@ test('placeholders do not pulse with reduced motion [story 3 AC-9]', async ({ pa
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.route('**/api/study', () => { /* Held open: the study stays loading. */ });
 	await openSwipe(page);
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	const placeholder = page.getByRole('dialog', { name: 'Go deeper passage study' }).locator('.placeholder').first();
 	await expect(placeholder).toBeVisible();
 	expect(await placeholder.evaluate(el => getComputedStyle(el).animationName)).toBe('none');
@@ -290,7 +359,7 @@ test('search problems show as small badges that expand and stay closed until the
 	}) }));
 	await openSwipe(page);
 	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	const row = folio.getByRole('list', { name: 'Search status' });
 	// History shows only the problems that affect it.
 	await expect(row.getByRole('listitem').locator('.badge-label span')).toHaveText(['No verified discoveries']);
@@ -308,7 +377,7 @@ test('search problems show as small badges that expand and stay closed until the
 	await folio.getByRole('button', { name: 'Back to reading' }).click();
 	await page.reload();
 	await expect(page.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:16');
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	await folio.getByRole('button', { name: /^All/ }).click();
 	await expect(row.getByRole('listitem')).toHaveCount(2);
 	// A new status for that search shows again, on another verse.
@@ -317,7 +386,7 @@ test('search problems show as small badges that expand and stay closed until the
 	await page.getByRole('region', { name: 'Swipe Scripture reader', exact: true }).focus();
 	await page.keyboard.press('ArrowDown');
 	await expect(page.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:17');
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	await folio.getByRole('button', { name: /^All/ }).click();
 	await expect(row.getByText('Videos unavailable', { exact: true })).toBeVisible();
 });
@@ -328,7 +397,7 @@ test('cards rise in once, give way when pressed, and the list snaps [story 8 AC-
 	await page.route('**/api/study', route => route.fulfill({ json: manyCards() }));
 	await openSwipe(page);
 	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	const first = folio.locator('[data-card]').first();
 	await expect(first).toHaveClass(/revealed/);
 	await expect.poll(() => first.evaluate(el => getComputedStyle(el).opacity)).toBe('1');
@@ -338,9 +407,14 @@ test('cards rise in once, give way when pressed, and the list snaps [story 8 AC-
 	await last.scrollIntoViewIfNeeded();
 	await expect(last).toHaveClass(/revealed/);
 	expect(await folio.locator('.content').evaluate(el => getComputedStyle(el).scrollSnapType)).toMatch(/^y( proximity)?$/);
-	await folio.locator('.content').evaluate(el => { el.scrollTop = 0; });
-	const box = await first.boundingBox();
-	await page.mouse.move(box!.x + 20, box!.y + 40);
+	const paragraph = first.locator('.item-text');
+	await paragraph.scrollIntoViewIfNeeded();
+	const point = await paragraph.evaluate(el => {
+		const rect = el.getBoundingClientRect();
+		return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+	});
+	await expect.poll(() => paragraph.evaluate((el, { x, y }) => document.elementFromPoint(x, y) === el, point)).toBe(true);
+	await page.mouse.move(point.x, point.y);
 	await page.mouse.down();
 	await expect.poll(() => first.evaluate(el => getComputedStyle(el).scale)).toBe('0.98');
 	await page.mouse.up();
@@ -350,7 +424,7 @@ test('a sideways swipe across the cards changes category; a diagonal drag does n
 	await page.route('**/api/study', route => route.fulfill({ json: manyCards() }));
 	await openSwipe(page);
 	const folio = page.getByRole('dialog', { name: 'Go deeper passage study' });
-	await page.getByRole('button', { name: 'History for this verse' }).click();
+	await openHistory(page);
 	const content = folio.locator('.content');
 	const drag = async (dx: number, dy: number) => {
 		const box = (await content.boundingBox())!;
