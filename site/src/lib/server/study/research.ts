@@ -50,9 +50,11 @@ export function sourcesFromExa(results: ExaResult[], p: StudyPassage): StudySour
 }
 
 /** One domain-filtered search; it cannot fetch arbitrary user-provided URLs. */
-export async function discover(p: StudyPassage, apiKey: string): Promise<StudySource[]> {
+export async function discover(p: StudyPassage, apiKey: string, question?: string): Promise<StudySource[]> {
 	const label = passageLabel(p);
-	const query = `${label} close reading literary structure original language translation interpretation historical context scholarly commentary`;
+	const query = question
+		? `${label} ${question} historical context academic biblical scholarship attributed theological commentary`
+		: `${label} close reading literary structure original language translation interpretation historical context scholarly commentary`;
 	const response = await fetch('https://api.exa.ai/search', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json', 'x-api-key': apiKey },

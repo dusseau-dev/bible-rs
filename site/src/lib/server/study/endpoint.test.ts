@@ -71,6 +71,24 @@ it('passes a provider response through citation validation before returning it',
  expect(body.answer).toEqual({ text: 'A cited answer.', sourceIds: ['bible:web'] });
 });
 
+it('uses local evidence for a quick question even when web research is configured', async () => {
+ vi.stubEnv('EXA_API_KEY', 'test-key');
+ limits.allowDiscovery.mockResolvedValue('allowed');
+ const response = await send({ ...input, mode: 'ask', question: 'What does this phrase add?', focus: 'so loved', research: false });
+ const body = await response.json();
+ expect(response.status).toBe(200);
+ expect(body.sources.length).toBeGreaterThan(0);
+ expect(body.discovery.sources).toBe('disabled');
+ expect(fetch).not.toHaveBeenCalled();
+});
+
+it('rejects invalid selected text, follow-up context and research mode', async () => {
+ const question = { ...input, mode: 'ask', question: 'What does this phrase add?' };
+ expect((await send({ ...question, focus: ['so loved'] })).status).toBe(400);
+ expect((await send({ ...question, previous: 'x'.repeat(1401) })).status).toBe(400);
+ expect((await send({ ...input, research: true })).status).toBe(400);
+});
+
 it('tells the reader when history verification fails while retaining other study content', async () => {
  const local = await (await send()).json();
  const note = local.sources.find((source: { kind: string }) => source.kind === 'study_note');

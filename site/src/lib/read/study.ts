@@ -145,6 +145,11 @@ export interface StudyRequest {
 	passage: StudyPassage;
 	mode: 'open' | 'ask' | 'explain';
 	question?: string;
+	/** User-selected words and recent context for a follow-up. */
+	focus?: string;
+	previous?: string;
+	/** An explicit answer-card action requests question-focused research. */
+	research?: boolean;
 	style: 'standard' | 'simple';
 	aiKey?: string;
 	/** Kept for clients using the original request shape. */
