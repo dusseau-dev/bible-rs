@@ -28,6 +28,14 @@ it('reports disabled research without making external calls', async () => {
  expect(packet.research.scholarship).toBe('disabled');
  expect(fetcher).not.toHaveBeenCalled();
 });
+it('distinguishes malformed search responses from completed empty searches', async () => {
+ const fetcher = vi.fn().mockImplementation(async () => Response.json(null));
+ vi.stubGlobal('fetch', fetcher);
+ const search = () => collectResearch(passage, [], 'test', 'fixture', AbortSignal.timeout(1000));
+ expect((await search()).research.scholarship).toBe('failed');
+ fetcher.mockImplementation(async () => Response.json({ results: [] }));
+ expect((await search()).research.scholarship).toBe('complete');
+});
 it('reserves room for external evidence even when many local notes exist', async () => {
  const source = { id: 'local', title: 'Local', author: 'Fixture', kind: 'study_note' as const, tradition: null, scope: 'related' as const, url: '/read', location: 'Fixture', license: 'Original', excerpt: 'local '.repeat(1000) };
  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ results: [{ url: 'https://bibleodyssey.org/new', title: 'New evidence', text: 'New evidence '.repeat(1000) }] }))));

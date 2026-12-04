@@ -67,7 +67,8 @@ async function searchHits(query: string, domains: string[], key: string, signal:
  });
  if (!response.ok) throw new Error('Search unavailable');
  const data = await response.json();
- return Array.isArray(data?.results) ? data.results.slice(0, 6).map(normalizeHit).filter((hit: Hit | null): hit is Hit => !!hit && allowed(hit.url!, domains)) : [];
+ if (!Array.isArray(data?.results)) throw new Error('Invalid search response');
+ return data.results.slice(0, 6).map(normalizeHit).filter((hit: Hit | null): hit is Hit => !!hit && allowed(hit.url!, domains));
 }
 
 async function search(query: string, domains: string[], address: string, key: string | undefined, signal: AbortSignal, leads = false): Promise<{ hits: Hit[]; status: DiscoveryBundle['research']['scholarship'] }> {

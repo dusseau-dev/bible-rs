@@ -84,8 +84,8 @@ export async function askNouls<Q extends Nouls>(state: unknown, questions: Q, si
 	for (const name of Object.keys(questions) as (keyof Q & string)[]) {
 		const answer = data?.answers?.[name];
 		const value = proxied ? answer : (answer as { noul?: unknown } | undefined)?.noul;
-		if (typeof value !== 'number' || !Number.isFinite(value)) throw new JevBadAnswer('missing answer');
-		answers[name] = Math.min(1, Math.max(0, value));
+		if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) throw new JevBadAnswer('invalid probability');
+		answers[name] = value;
 	}
 	return answers;
 }

@@ -30,6 +30,7 @@ const modelInputs: Record<string, unknown>[] = [];
 let holdShorts: ((signal: AbortSignal) => Promise<Response>) | undefined;
 let unsound = false;
 let localOnly = false;
+let historyScore = 0.9;
 
 interface EvidenceFixture { id: string; excerpt: string; kind: string }
 interface UnitFixture { id: string; sourceIds: string[] }
@@ -65,7 +66,7 @@ async function provider(input: RequestInfo | URL, init?: RequestInit) {
 			}))
 		})) });
 	}
-	if (url.hostname === 'api.typesafe.ai') return json({ answers: Object.fromEntries(Object.keys(body.questions).map(name => [name, { noul: ['lens_1', 'relevance', 'beyond'].includes(name) ? 0.9 : 0.05 }])) });
+	if (url.hostname === 'api.typesafe.ai') return json({ answers: Object.fromEntries(Object.keys(body.questions).map(name => [name, { noul: ['lens_1', 'relevance', 'beyond'].includes(name) ? historyScore : 0.05 }])) });
 	if (url.hostname === 'api.openalex.org') {
 		const query = url.searchParams.get('search.title_and_abstract')!;
 		publicQueries.push(query);
@@ -108,6 +109,7 @@ beforeEach(() => {
 	holdShorts = undefined;
 	unsound = false;
 	localOnly = false;
+	historyScore = 0.9;
 	mocks.redis.get.mockResolvedValue(null);
 	for (const fn of [mocks.allowStudy, mocks.allowDiscovery, mocks.allowJevStudy, mocks.allowPaperSearch, mocks.allowVideoSearch]) fn.mockResolvedValue('allowed');
 	mocks.allowAi.mockResolvedValue(true);
@@ -192,6 +194,14 @@ describe('question research endpoint', () => {
 		expect(result.answer?.sourceIds).toEqual(['bible:web']);
 		expect(result.message).toBe('This answer is limited to sources already available for the passage.');
 		expect(result.discovery).toMatchObject({ history: 'rate_limited', papers: 'rate_limited', testimonials: 'rate_limited' });
+	});
+
+	it('does not publish History when the reviewer returns an invalid probability', async () => {
+		historyScore = 1.2;
+		const result = await (await send()).json() as StudyResult;
+		expect(result.discovery?.history).toBe('failed');
+		expect(result.sources.some(source => source.kind === 'historical_record')).toBe(false);
+		expect(result.videos).toHaveLength(1);
 	});
 
 	it('cancels a provider request when the reader cancels the response stream', async () => {
