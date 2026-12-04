@@ -1,23 +1,18 @@
 /* Borderless reader with floating passage controls and native vertical paging. */
-/* The local annotation widget otherwise intercepts the phone's Tools button. */
+/* Keep the local annotation widget clear of reader controls. */
 html[data-read]:has(.swipe-prototype) :is(agentation-toolbar, [data-agentation-portal]) { display:none !important; }
-/* This reader has no selection anchor. Its portalled quick study is a fixed sheet. */
-html[data-read]:has(.swipe-prototype) .popover.quick-study {
- visibility:visible !important; left:50% !important; top:auto !important; bottom:var(--keyboard-inset,0px);
- transform:translateX(-50%); z-index:80; width:min(560px,100%); max-width:100%;
- max-height:calc(var(--visual-height,100dvh) - 16px); border-radius:22px 22px 0 0;
- padding-top:8px; animation:none;
-}
-html[data-read]:has(.swipe-prototype) .quick-study .card { width:100%; max-height:calc(var(--visual-height,100dvh) - 32px); padding:20px 22px max(20px,env(safe-area-inset-bottom,0px)); }
-html[data-read]:has(.swipe-prototype) .quick-study input { font-size:16px; }
-html[data-read]:has(.swipe-prototype) .quick-study .close { min-width:44px; min-height:44px; }
-html[data-read]:has(.swipe-prototype) .popover.quick-study.immersive { padding:0; border:0; width:min(680px,100%); }
-html[data-read]:has(.swipe-prototype) .quick-study.immersive .card { height:min(76dvh,760px); max-height:none; padding:24px 16px 8px; }
-html[data-read]:has(.swipe-prototype) .popover.quick-study.expanded { inset:0 !important; width:100%; height:var(--visual-height,100dvh); max-height:none; transform:none; border-radius:0 !important; }
-html[data-read]:has(.swipe-prototype) .quick-study.expanded .card { height:100%; padding-top:max(12px,env(safe-area-inset-top,0px)); }
-html[data-read]:has(.swipe-prototype) .quick-study.expanded .head { align-items:center; }
 html[data-read] .swipe-prototype {
  --accent:#2f6b4f; --on-accent:#fff; --accent-soft:#e6edea; --header:60px;
+ --motion-travel:1;
+ --press-scale:.96;
+ --lift:max(0px,var(--keyboard-inset,0px) - env(safe-area-inset-bottom,0px));
+ --g-rule-strong:color-mix(in srgb,var(--ink) 22%,transparent);
+ --g-ink-2:color-mix(in srgb,var(--ink) 55%,var(--ink-2));
+ --g-rubric-line:color-mix(in oklab,var(--accent) 52%,transparent);
+ --g-rubric-wash:color-mix(in oklab,var(--accent) 9%,transparent);
+ --g-rubric-wash-strong:color-mix(in oklab,var(--accent) 17%,transparent);
+ --g-answer-highlight:color-mix(in oklab,var(--accent) 13%,transparent);
+ --g-shadow-card:var(--shadow-control);
  --canvas:color-mix(in srgb,var(--paper) 97%,var(--ink) 3%);
  position:fixed; inset:0; z-index:8; display:grid; place-items:center;
  background:var(--canvas); color:var(--ink); font:13px/1.5 var(--font-ui); -webkit-tap-highlight-color:transparent;
@@ -48,24 +43,23 @@ html[data-read] .swipe-prototype {
  .swipe-loading { height:100%; display:grid; place-items:center; color:var(--ink-2); }
  .first-swipe-cue { position:absolute; top:calc(var(--header) + 4px); left:0; right:0; display:flex; justify-content:center; align-items:center; gap:5px; pointer-events:none; color:var(--ink-2); font-size:10px; }
 
- /* One bottom row: icon-only research shortcuts, then the verse-actions toggle. */
- .verse-bar { position:absolute; left:50%; bottom:14px; translate:-50% 0; width:min(580px,calc(100% - 32px)); display:flex; align-items:center; gap:4px; z-index:3; }
- .research-shortcuts { flex:1; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; }
- .research-shortcuts > button { display:grid; place-items:center; min-height:44px; color:var(--ink-2); border-radius:12px; }
- .verse-tools { position:relative; flex:none; }
- .tools-toggle { display:grid; place-items:center; width:44px; height:44px; color:var(--on-accent); background:var(--accent); border-radius:50%; box-shadow:0 4px 14px rgb(0 0 0 / .14); }
- .tools-toggle > svg { transition:rotate 200ms cubic-bezier(.2,0,0,1); }
- .tools-toggle[aria-expanded='true'] > svg { rotate:45deg; }
- /* The actions rise out of the toggle; hidden ones leave the tab order and accessibility tree. */
- .passage-actions { position:absolute; right:2px; bottom:calc(100% + 10px); display:flex; flex-direction:column; align-items:flex-end; gap:8px; }
- .passage-actions > button { display:flex; align-items:center; gap:8px; color:var(--ink); font-size:12px; font-weight:500; opacity:0; visibility:hidden; translate:0 10px; scale:.92; transform-origin:100% 100%;
-  transition:opacity 180ms cubic-bezier(.2,0,0,1), translate 180ms cubic-bezier(.2,0,0,1), scale 180ms cubic-bezier(.2,0,0,1), visibility 0s linear 180ms; }
- .passage-actions.open > button { opacity:1; visibility:visible; translate:0 0; scale:1; transition-delay:0s; }
- .passage-actions.open > button:active { scale:.96; }
- .passage-actions > button > span { padding:4px 10px; border-radius:999px; background:var(--surface); box-shadow:var(--shadow-popover); }
- .passage-actions > button > svg { width:40px; height:40px; padding:10px; color:var(--ink); background:var(--surface); border-radius:50%; box-shadow:var(--shadow-popover); }
- .passage-actions > .primary-action > svg { color:var(--on-accent); background:var(--accent); }
- .passage-actions > button[aria-pressed='true'] > svg { color:var(--accent); }
+ .verse-mode .scripture-screen { padding-bottom:calc(84px + var(--lift)); }
+ .verse-mode .scripture-screen:has(.long-verse) { padding-inline:58px; }
+ .verse-mode.lensing .scripture-feed { overflow-y:hidden; }
+ .swipe-device:has(.lens form) .verse-index { opacity:0; }
+ .verse-composition [data-lens-text] { cursor:text; user-select:text; -webkit-user-select:text; }
+ .verse-controls { position:absolute; inset:auto 0 16px; z-index:3; display:grid; justify-items:center; pointer-events:none; }
+ .verse-controls[inert] { visibility:hidden; }
+ .verse-controls button { pointer-events:auto; }
+ .verse-rail { position:absolute; bottom:0; right:max(8px,calc((100% - 700px)/2)); display:grid; gap:8px; }
+ .verse-rail button { display:grid; place-items:center; min-width:48px; min-height:48px; border-radius:50%; color:var(--ink); }
+ .verse-rail button[aria-pressed='true'] { color:var(--accent); }
+ .verse-controls .verse-pill { display:flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:0 18px; border:1px solid var(--separator); border-radius:999px; color:var(--ink); background:var(--surface); box-shadow:var(--shadow-control); font:500 15px/1 var(--font-ui); }
+ .verse-pill svg { color:var(--accent); }
+ .verse-ask { position:absolute; bottom:52px; }
+ .verse-controls .verse-ask:not(:focus-visible) { opacity:0; pointer-events:none; }
+ .verse-hint { position:absolute; bottom:80px; left:max(12px,calc((100% - 390px)/2)); right:max(64px,calc((100% - 390px)/2)); z-index:4; display:flex; justify-content:center; align-items:center; gap:6px; padding:0 4px 0 12px; border-radius:16px; background:var(--ink); color:var(--paper); font:13px/1.35 var(--font-ui); }
+ .verse-hint button { display:grid; place-items:center; flex:none; width:44px; height:44px; color:var(--paper); }
  .focus-verse { position:absolute; right:max(16px,calc((100% - 680px)/2)); bottom:16px; z-index:2; display:flex; align-items:center; gap:6px; min-height:40px; padding:0 14px; color:var(--on-accent); background:var(--accent); border-radius:999px; font-size:12px; font-weight:500; }
  .verse-mode .verse-index { bottom:72px; }
  .verse-index { position:absolute; top:76px; bottom:40px; left:max(9px,calc((100% - 700px)/2)); width:3px; color:var(--ink-3); background:repeating-linear-gradient(to bottom,var(--fill-strong) 0 7px,transparent 7px 11px); border-radius:2px; pointer-events:none; font-size:9px; line-height:16px; }
@@ -95,8 +89,8 @@ html[data-read] .swipe-prototype {
  & dialog { position:fixed; inset:auto 0 0; width:min(560px,100%); max-width:100%; max-height:86dvh; margin:0 auto; padding:24px 22px max(20px,env(safe-area-inset-bottom,0px)); overflow-y:auto; overscroll-behavior:contain; background:var(--paper); color:var(--ink); border:none; border-radius:22px 22px 0 0; box-shadow:var(--shadow-modal); font:13px/1.5 var(--font-ui); }
  & dialog::backdrop { background:var(--scrim); }
  :is(.prototype-overlays .folio,dialog[open]) { transition:translate 200ms cubic-bezier(.32,.72,0,1),opacity 160ms ease-out; }
- &.keyboard-interaction :is(.prototype-overlays .folio,dialog[open],button) { transition:none; }
- &.keyboard-interaction button:active { scale:1; }
+ html[data-input="keyboard"] & :is(.prototype-overlays .folio,dialog[open],button) { transition:none; }
+ html[data-input="keyboard"] & button:active { scale:1; }
  .picker-grip { position:absolute; top:8px; left:calc(50% - 17px); width:34px; height:4px; border-radius:2px; background:var(--fill-strong); }
  & dialog header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:18px; }
  & dialog h2 { margin:0; font:25px/1.4 var(--font-reading); letter-spacing:-.02em; }
@@ -137,7 +131,7 @@ html[data-read] .swipe-prototype {
  .note-footer > button { display:flex; align-items:center; gap:10px; min-height:48px; padding:10px 14px; border-radius:10px; background:var(--accent); color:var(--on-accent); font-size:12px; }
 
  @media (hover:hover) and (pointer:fine) {
-  .reader-preferences:hover, .reading-mode button:hover, .research-shortcuts > button:hover, .sheet-close:hover { background:var(--fill-strong); }
+  .reader-preferences:hover, .reading-mode button:hover, .verse-rail button:hover, .verse-pill:hover, .sheet-close:hover { background:var(--fill-strong); }
   .book-list button:hover:not(.chosen), .chapter-picker button:hover:not(.chosen) { background:var(--fill-strong); }
  }
  @media (max-width:780px) {
@@ -145,17 +139,20 @@ html[data-read] .swipe-prototype {
   .prototype-reader { inset:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px); }
   .prototype-overlays .folio { padding-bottom:env(safe-area-inset-bottom,0px); }
  }
+ @media (max-height:620px) {
+  .verse-mode .scripture-screen:not(:has(.short-verse)) { padding-inline:58px; }
+ }
  @media (orientation:landscape) and (max-height:500px) {
   & { --header:64px; display:block; }
   .swipe-device { height:100dvh; width:100%; border-radius:0; box-shadow:none; }
   .prototype-reader { inset:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px); }
   .swipe-header { top:10px; }
   .scripture-screen { padding:12px 38px 24px; }
-  .verse-mode .scripture-screen { padding-bottom:64px; }
+  .verse-mode .scripture-screen { padding-bottom:calc(64px + var(--lift)); }
   .verse-composition blockquote { font-size:23px; }
   .long-verse { padding-right:0; }
   .verse-reference { margin-top:12px; }
-  .verse-bar { bottom:6px; }
+  .verse-controls { bottom:6px; }
   .focus-verse { bottom:10px; }
   .verse-index { top:64px; bottom:28px; }
   .verse-mode .verse-index { bottom:60px; }
@@ -168,4 +165,12 @@ html[data-read] .swipe-prototype {
 }
 @starting-style {
  html[data-read] .swipe-prototype :is(.prototype-overlays .folio,dialog[open]) { translate:0 18px; opacity:0; }
+}
+
+html[data-read][data-input="keyboard"] .swipe-prototype, html[data-read][data-reduce-motion] .swipe-prototype {
+ --motion-travel:0;
+ --press-scale:1;
+}
+@media (prefers-reduced-motion:reduce) {
+ html[data-read] .swipe-prototype { --motion-travel:0; --press-scale:1; }
 }

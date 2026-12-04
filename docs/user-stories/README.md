@@ -35,3 +35,10 @@ Traced from the code on 2026-11-30:
 - Search problems render as full-width grey notices (`discovery-status.ts`, `.notice` in `ScholarlyFolio.svelte`).
 - Paper search reports "is not enabled" because `OPENALEX_API_KEY` is not set in production.
 - The study's context is the paragraph around the verse (`localEvidence` in `evidence.ts`), not the chapter up to the verse.
+
+## Question-driven research
+
+| Story | Status | Depends on |
+| --- | --- | --- |
+| [Research the question I asked](passage-study-question-research.md) | Draft | Swipe reader answer card |
+| [Read checked question research as it becomes ready](passage-study-question-research-progress.md) | Draft | Research the question I asked |

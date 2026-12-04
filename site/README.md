@@ -44,6 +44,14 @@ bookmark/note library in both readers and are included in study backups. Researc
 saves are remembered with browser preferences; those preferences are not part of study exports
 or synchronized across devices. Failed research-choice writes show an error and keep the previous state.
 
+In Swipe's Verse mode, tap a verse or select words to open the passage actions. Choose **Ask** to
+open the question field. **Research this question** on its answer card runs fresh searches for the
+current question across History, Academia, Testimonies, and Shorts. Checked sources appear as each
+search finishes. **Stop** keeps what has arrived, and **Try again** starts a new search. **Go deeper**
+opens the prepared study for the verse. Use the bookmark and note buttons on the right to save the passage
+or reflect on it. In a live translation, Ask uses the passage reference and keeps the selected verse text
+in the browser. Open a downloaded translation to edit highlights in Swipe.
+
 Rollback: retain the last verified **authenticated** deployment and its environment configuration.
 If this is the first private deployment, disable its public URL while repairing it; rolling back to
 an older unauthenticated build would reopen access. No existing library data is migrated or deleted.
@@ -134,8 +142,9 @@ Optional server environment variables:
 | Variable | Purpose |
 |---|---|
 | `EXA_API_KEY` | Discover additional links from an approved domain list. Search runs only when both Upstash variables below are set; per-reader and global daily limits apply. |
-| `YOUTUBE_API_KEY` | Refresh reviewed video metadata and, with Upstash configured, search YouTube for passage-matched short and full videos. Results are cached for seven days. Search has per-reader and global daily limits. |
-| `OPENALEX_API_KEY` | With Upstash configured, find open-access scholarly publication metadata through OpenAlex. Results are cached for seven days; no paper body is stored or sent to the AI provider. |
+| `YOUTUBE_API_KEY` | Refresh reviewed video metadata and, with Upstash configured, search YouTube for passage-matched videos. Prepared searches are cached for seven days. Search has per-reader and global daily limits. |
+| `OPENALEX_API_KEY` | With Upstash configured, find open-access scholarship. Prepared searches are cached for seven days. Question research checks abstracts when available. |
+| `TYPESAFE_API_KEY` | Check question-driven History results against the question and historical lenses. With no available reviewer, unchecked History results stay hidden. |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Required for owner authentication and durable study/AI/discovery limits; also cache successful searches. Unavailable budget checks deny paid work. |
 
 To rebuild the licensed data shards from pinned revisions, run
@@ -174,13 +183,17 @@ while its Academic sources remain available with licenses. Confirm a Scripture-o
 guide answer does not appear as History, and related citations retain their background qualifier.
 
 Verify the owned preview with its configured Redis and provider keys: sign in, select a passage,
-open Go deeper, follow a History citation, and try Ask. Check source-only behavior when inference
-is unavailable. Do not copy personal browser sessions or expose keys in screenshots or logs.
-Every provider model call (including evidence review) consumes its own durable grant from the
-shared six-per-minute / 60-per-day budget. Legacy answers retain their existing output caps;
+open Go deeper, follow a History citation, and research two questions about the same passage.
+Check that results follow each question and that local evidence is available when a search
+cannot start or inference is unavailable.
+Each CheaperInference or OpenAI call, including evidence review, consumes a durable grant from the
+shared six-per-minute and 60-per-day budget. TypeSafe History review has its own 100-study daily
+limit. Legacy answers retain their existing output caps;
 discovery selection permits 5,000 output tokens and full lessons/review up to 8,000. The daily
-request limit is not a currency-denominated cap. New study routes declare a 90-second host limit,
-with a 75-second request deadline and a shared 50-second composition/review deadline.
+request limit is not a currency-denominated cap. The study route declares a 180-second host
+limit. Prepared studies retain the 75-second deadline and a 50-second composition/review limit.
+Explicit question research has a 165-second deadline, uses public topic terms for web searches,
+and can show a limited answer from the passage when no suitable search terms are available.
 
 ### Expandable discoveries
 

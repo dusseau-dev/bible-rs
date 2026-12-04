@@ -20,6 +20,15 @@
         ],
         "createdAt": "2026-11-29T18:00:56.743Z",
         "reason": "Agent decision: this artifact recreates the existing Bible reader, whose controls use Inter; Scripture uses Literata. Preserve the product typography while evaluating navigation."
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "site/static/offline.html"
+        ],
+        "createdAt": "2026-12-04T17:26:51.477Z",
+        "reason": "Agent: The offline fallback uses the same #fffdf7 background and browser theme color as the checked-in PWA manifest and sign-in screen."
       }
     ]
   }

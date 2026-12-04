@@ -11,6 +11,7 @@ import { collectResearch, type ResearchPacket } from '#lib/server/study/research
 import { selectDiscoveries } from '#lib/server/study/discoveries.js';
 import { savePacket } from '#lib/server/study/lesson-store.js';
 import { discover } from '#lib/server/study/research.js';
+import { QUESTION_RESEARCH_MS, researchQuestion } from '#lib/server/study/question-research.js';
 import { buildGuide } from '#lib/server/study/guide.js';
 import { discoverTestimonials, mergeTestimonials, reviewedTestimonials } from '#lib/server/study/community.js';
 import { passagePapers, reviewedPapers } from '#lib/server/study/academic.js';
@@ -19,7 +20,7 @@ import { discoverShorts } from '#lib/server/study/shorts.js';
 import { claimShared, isComplete, isStale, readShared, refreshAfter, refreshLockSeconds, releaseShared, sharedKey, writeShared, type SharedStudy } from '#lib/server/study/shared.js';
 
 export const prerender = false;
-export const config = { maxDuration: 90 };
+export const config = { maxDuration: 180 };
 
 const headers = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' };
 const fail = (status: number, error: string) => json({ error }, { status, headers });
@@ -52,13 +53,16 @@ async function served(stored: SharedStudy, owner: string): Promise<StudyResult> 
 
 async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, local: Local, client: string, owner: string, signal: AbortSignal, onProgress?: Progress): Promise<Run> {
 	const open = input.mode === 'open';
+	const fetchResources = open || input.research !== false;
 	const youtubeKey = process.env.YOUTUBE_API_KEY?.trim();
 	const reviewedVideos = passageVideos(passage);
-	const refreshVideo = youtubeKey && reviewedVideos.length > 0 && await allowVideoRefresh();
+	const refreshVideo = fetchResources && youtubeKey && reviewedVideos.length > 0 && await allowVideoRefresh();
 	const exaKey = process.env.EXA_API_KEY?.trim();
-	const exaPermission = exaKey ? await allowDiscovery(client) : 'disabled';
+	const exaPermission = fetchResources && exaKey ? await allowDiscovery(client) : 'disabled';
+	const openAlexKey = process.env.OPENALEX_API_KEY?.trim();
 	const searchExa = exaPermission === 'allowed';
-	const discovery: NonNullable<StudyResult['discovery']> = { sources: 'failed', testimonials: 'failed', papers: 'failed', videos: 'failed' };
+	const initialStatus = fetchResources ? 'failed' : 'disabled';
+	const discovery: NonNullable<StudyResult['discovery']> = { sources: initialStatus, testimonials: initialStatus, papers: initialStatus, videos: initialStatus };
 	const result: StudyResult = {
 		discovery,
 		reference: passageLabel(passage),
@@ -83,7 +87,7 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 	let discoveries: Discovery[] = [];
 	let transient = false;
 	// Each group lands in the result as soon as it settles, so a slow search holds up only itself.
-	const tasks: Promise<void>[] = [
+	const tasks: Promise<void>[] = fetchResources ? [
 		Promise.allSettled([
 			verifiedPassageVideos(passage, refreshVideo ? youtubeKey : undefined),
 			discoverShorts(passage, youtubeKey, client, searchExa ? exaKey : undefined)
@@ -95,10 +99,10 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 		(exaKey ? discoverTestimonials(passage, local.passageText, exaKey, exaPermission, serverAiKey) : Promise.resolve<DiscoveryResult<StudyTestimonial>>({ items: [], status: 'disabled' }))
 			.then((community) => { result.testimonials = mergeTestimonials(result.testimonials, community.items); discovery.testimonials = community.status; }, () => {})
 			.then(() => report('testimonials')),
-		passagePapers(passage, process.env.OPENALEX_API_KEY?.trim(), client)
+		passagePapers(passage, openAlexKey, client)
 			.then((papers) => { result.papers = papers.items; discovery.papers = papers.status; }, () => {})
 			.then(() => report('papers'))
-	];
+	] : [];
 	if (open) tasks.push((async () => {
 		try {
 			packet = await collectResearch(passage, local.sources, client, exaKey, signal);
@@ -116,7 +120,7 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 		}
 		report('discoveries');
 	})());
-	else tasks.push((searchExa ? discover(passage, exaKey!).then(items => ({ items, status: 'complete' as const })) : Promise.resolve<DiscoveryResult<StudySource>>({ items: [], status: exaPermission as Exclude<typeof exaPermission, 'allowed'> }))
+	else if (fetchResources) tasks.push((searchExa ? discover(passage, exaKey!).then(items => ({ items, status: 'complete' as const })) : Promise.resolve<DiscoveryResult<StudySource>>({ items: [], status: exaPermission as Exclude<typeof exaPermission, 'allowed'> }))
 		.then((research) => { result.sources.push(...research.items); discovery.sources = research.status; }, () => {}));
 	await Promise.all(tasks);
 
@@ -126,10 +130,13 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 			const generated = await generateStudy({
 				passage,
 				contextText: local.contextText,
-				sources: result.sources,
+				sources: fetchResources ? result.sources : result.sources.filter((source) => source.kind !== 'historical_record'),
 				terms: local.terms,
 				style: input.style!,
 				question: input.mode === 'ask' ? input.question?.trim() : input.mode === 'explain' ? 'Explain this passage using the reading path and its cited evidence.' : undefined,
+				focus: input.focus?.trim(),
+				previous: input.previous?.trim(),
+				signal,
 				key: aiKey
 			});
 			result.claims = generated.claims;
@@ -168,6 +175,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, loc
 	if (input.question !== undefined && (typeof input.question !== 'string' || input.question.length > 500))
 		return fail(400, 'Question is too long');
 	if (input.mode === 'ask' && !input.question?.trim()) return fail(400, 'Enter a question');
+	if (input.focus !== undefined && (typeof input.focus !== 'string' || input.focus.length > 800)
+		|| input.previous !== undefined && (typeof input.previous !== 'string' || input.previous.length > 1400)
+		|| input.research !== undefined && (typeof input.research !== 'boolean' || input.research && input.mode !== 'ask'))
+		return fail(400, 'Invalid question context');
 	const owner = locals?.ownerEmail || '';
 	const open = input.mode === 'open';
 	const stream = open && input.stream === true;
@@ -221,6 +232,15 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, loc
 		}
 	}
 
+	if (input.mode === 'ask' && input.research === true) {
+		const cancelled = new AbortController();
+		const signal = AbortSignal.any([request.signal, cancelled.signal, AbortSignal.timeout(QUESTION_RESEARCH_MS)]);
+		const aiKey = CHEAPERINFERENCE_API_KEY?.trim() || OPENAI_API_KEY?.trim() || input.aiKey?.trim() || input.openaiKey?.trim();
+		const question = { question: input.question!.trim(), focus: input.focus?.trim(), previous: input.previous?.trim(), style: input.style! };
+		const research = (progress?: Progress) => researchQuestion(passage, question, local, client, aiKey, signal, progress);
+		return input.stream === true ? streamed(research, undefined, cancelled) : json(await research(), { headers });
+	}
+
 	// A shared run finishes even if this reader leaves, so the next reader finds it ready.
 	const signal = open ? AbortSignal.timeout(75_000) : AbortSignal.any([request.signal, AbortSignal.timeout(75_000)]);
 	const execute = async (onProgress?: Progress): Promise<StudyResult> => {
@@ -268,7 +288,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, loc
 };
 
 /** Newline-delimited JSON: progress snapshots as each group lands, then the finished study. */
-function streamed(produce: (onProgress: Progress) => Promise<StudyResult>, finished?: () => void): Response {
+function streamed(produce: (onProgress: Progress) => Promise<StudyResult>, finished?: () => void, cancelled?: AbortController): Response {
 	const encoder = new TextEncoder();
 	const body = new ReadableStream<Uint8Array>({
 		async start(controller) {
@@ -284,7 +304,8 @@ function streamed(produce: (onProgress: Progress) => Promise<StudyResult>, finis
 			} finally {
 				try { controller.close(); } catch { /* Already closed by the reader. */ }
 			}
-		}
+		},
+		cancel() { cancelled?.abort(); }
 	});
 	return new Response(body, { headers: { ...headers, 'content-type': 'application/x-ndjson; charset=utf-8' } });
 }

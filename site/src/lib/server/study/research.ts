@@ -2,6 +2,12 @@ import type { StudySource } from '#lib/read/study.js';
 import { passageLabel, traditionForDomain } from './evidence.js';
 import type { StudyPassage } from '#lib/read/study.js';
 
+export interface QuestionSearch {
+	query: string;
+	matches: (text: string) => boolean;
+	signal: AbortSignal;
+}
+
 const DOMAINS = ['bibleodyssey.org', 'ccel.org', 'oyc.yale.edu', 'bible.usccb.org', 'oca.org', 'sefaria.org'];
 
 const allowed = (url: string) => {

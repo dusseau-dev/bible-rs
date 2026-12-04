@@ -15,6 +15,7 @@ const videoSearchReader = redis && new Ratelimit({ redis, limiter: Ratelimit.sli
 const videoSearchGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(40, '1 d'), prefix: 'bible:study:video-search-total' });
 const paperReader = redis && new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 d'), prefix: 'bible:study:paper-reader' });
 const paperGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(300, '1 d'), prefix: 'bible:study:paper-total' });
+const jevStudyGlobal = redis && new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(100, '1 d'), prefix: 'bible:study:jev-study' });
 
 function identifier(address: string): string {
 	const day = new Date().toISOString().slice(0, 10);
@@ -85,6 +86,12 @@ export async function allowPaperSearch(address: string): Promise<LimitDecision> 
 		if (reader !== 'allowed') return reader;
 		return decision(await paperGlobal.limit('all'));
 	} catch { return 'failed'; }
+}
+
+export async function allowJevStudy(): Promise<LimitDecision> {
+	if (!jevStudyGlobal) return 'disabled';
+	try { return decision(await jevStudyGlobal.limit('all')); }
+	catch { return 'failed'; }
 }
 
 /** Status polling has its own durable limit and never spends a generation grant. */

@@ -208,7 +208,7 @@
 	<header class="folio-header">
 		{#if immersive}
 			<button type="button" class="icon-button" aria-label="Back to reading" onclick={close}><Icon name="chevron-left" size={20} /></button>
-			<div class="selected-passage">{#if !expanded}<blockquote>{#if quoteRuns.length}<ScriptureRuns runs={quoteRuns} highlights={quoteHighlights} redLetters={app.settings.typo.redLetters} />{:else}{selectedQuote ?? result?.passageText ?? ''}{/if}</blockquote>{/if}<h2>{reference || result?.reference || 'Passage study'}</h2></div>
+			<div class="selected-passage">{#if !expanded}<p class="study-label">Go deeper <span>· Prepared for this verse</span></p><blockquote>{#if quoteRuns.length}<ScriptureRuns runs={quoteRuns} highlights={quoteHighlights} redLetters={app.settings.typo.redLetters} />{:else}{selectedQuote ?? result?.passageText ?? ''}{/if}</blockquote>{/if}<h2>{reference || result?.reference || 'Passage study'}</h2></div>
 			<button type="button" class="icon-button" aria-label={expanded ? 'Collapse research' : 'Expand research'} aria-expanded={expanded} onclick={() => expanded = !expanded}><Icon name={expanded ? 'contract' : 'expand'} size={20} /></button>
 		{:else}
 			<div><h2>{result?.reference ?? 'Passage study'}</h2><p>A closer look at the words, the evidence, and what they change</p></div>
@@ -370,6 +370,8 @@
 	.immersive .folio-header { align-items:start; gap:10px; padding:26px 16px 16px; }
 	.immersive .icon-button { min-width:44px; min-height:44px; margin:0; border-radius:50%; }
 	.selected-passage { flex:1; min-width:0; }
+	.folio-header .study-label { margin:0 0 8px; color:var(--accent); font-weight:600; }
+	.study-label span { color:var(--ink-2); font-weight:400; }
 	.selected-passage blockquote { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; margin:0 0 10px; font:19px/1.5 var(--font-reading); }
 	.selected-passage h2 { margin:0; color:var(--ink-2); font:12px/1.6 var(--font-ui); }
 	.immersive .content { padding:0 24px 20px; }
