@@ -3,6 +3,7 @@ import { BOOKS } from '#lib/read/books.js';
 import type { DiscoveryResult, EvidenceScope, StudyPassage, StudyVideo } from '#lib/read/study.js';
 import { allowVideoSearch } from './limits.js';
 import { httpFailure, searchFailed } from './search-log.js';
+import type { QuestionSearch } from './research.js';
 
 const CACHE_SECONDS = 7 * 24 * 60 * 60;
 /** YouTube Shorts run up to three minutes. */
@@ -71,7 +72,7 @@ export function mergeVideos(reviewed: StudyVideo[], discovered: StudyVideo[]): S
 	}).sort((a, b) => Number(b.scope === 'direct') - Number(a.scope === 'direct') || Number(Boolean(b.reviewed)) - Number(Boolean(a.reviewed))).slice(0, 10);
 }
 
-async function searchIds(query: string, key: string): Promise<string[]> {
+async function searchIds(query: string, key: string, signal: AbortSignal): Promise<string[]> {
 	const url = new URL('https://www.googleapis.com/youtube/v3/search');
 	url.searchParams.set('part', 'snippet');
 	url.searchParams.set('type', 'video');
@@ -82,7 +83,7 @@ async function searchIds(query: string, key: string): Promise<string[]> {
 	url.searchParams.set('relevanceLanguage', 'en');
 	url.searchParams.set('maxResults', '15');
 	url.searchParams.set('key', key);
-	const response = await fetch(url, { signal: AbortSignal.timeout(7_000) });
+	const response = await fetch(url, { signal });
 	if (!response.ok) throw await httpFailure(response);
 	const body = await response.json() as { items?: Array<{ id?: { videoId?: string } }> };
 	return (body.items ?? []).map((item) => item.id?.videoId).filter((id): id is string => Boolean(id));
@@ -102,22 +103,26 @@ export async function youtubeDetails(ids: string[], key: string, signal = AbortS
 }
 
 /** Two capped Shorts searches, one for the verse and one for the chapter; cached per passage for seven days. */
-export async function discoverPassageVideos(p: StudyPassage, key: string | undefined, client: string): Promise<DiscoveryResult<StudyVideo>> {
+export async function discoverPassageVideos(p: StudyPassage, key: string | undefined, client: string, research?: QuestionSearch): Promise<DiscoveryResult<StudyVideo>> {
 	if (!key || !redis) return { items: [], status: 'disabled' };
 	const cacheKey = `bible:study:youtube:shorts:v1:${p.book}:${p.chapter}:${p.firstVerse}:${p.lastVerse}`;
-	try { const cached = await redis.get<StudyVideo[]>(cacheKey); if (cached) return { items: cached, status: 'complete' }; }
+	if (!research) try { const cached = await redis.get<StudyVideo[]>(cacheKey); if (cached) return { items: cached, status: 'complete' }; }
 	catch { /* Search can still proceed. */ }
 	const permission = await allowVideoSearch(client);
 	if (permission !== 'allowed') return { items: [], status: permission };
 	const book = BOOKS[p.book].name;
 	try {
-		const searches = await Promise.allSettled([searchIds(`${book} ${p.chapter}:${p.firstVerse} #shorts`, key), searchIds(`${book} ${p.chapter} #shorts`, key)]);
+		const timed = () => research ? AbortSignal.any([research.signal, AbortSignal.timeout(7_000)]) : AbortSignal.timeout(7_000);
+		const queries = research ? [research.query] : [`${book} ${p.chapter}:${p.firstVerse} #shorts`, `${book} ${p.chapter} #shorts`];
+		const searches = await Promise.allSettled(queries.map(query => searchIds(query, key, timed())));
 		searches.forEach((search, i) => { if (search.status === 'rejected') searchFailed(i === 0 ? 'youtube-verse' : 'youtube-chapter', search.reason); });
 		if (searches.every(r => r.status === 'rejected')) return { items: [], status: 'failed' };
 		const partial = searches.some(r => r.status === 'rejected');
 		const ids = [...new Set(searches.flatMap((result) => result.status === 'fulfilled' ? result.value : []))];
-		const selected = videosFromYoutube(await youtubeDetails(ids, key), p).slice(0, 8);
-		if (!partial) try { await redis.set(cacheKey, selected, { ex: CACHE_SECONDS }); } catch { /* Search results still work. */ }
+		const details = await youtubeDetails(ids, key, timed());
+		const eligible = research ? details.filter(item => research.matches(`${item.snippet?.title ?? ''} ${item.snippet?.description ?? ''}`)) : details;
+		const selected = videosFromYoutube(eligible, p).slice(0, 8);
+		if (!research && !partial) try { await redis.set(cacheKey, selected, { ex: CACHE_SECONDS }); } catch { /* Search results still work. */ }
 		return { items: selected, status: partial ? 'partial' : 'complete' };
 	} catch (cause) { searchFailed('youtube-details', cause); return { items: [], status: 'failed' }; }
 }

@@ -61,7 +61,7 @@
 	const hintKey = 'bible.read.swipe-selection-hint';
 	const paint = new Paint();
 	let verseTrigger = $state<HTMLButtonElement>();
-	let answer = $state.raw<{ request: AnswerRequest; passage: StudyPassage; reference: string } | null>(null);
+	let answer = $state.raw<{ request: AnswerRequest; passage: StudyPassage; reference: string; shareSelection: boolean } | null>(null);
 	const starters = {
 		word: ['Why this word here?', 'Where does it come from?', 'Where else is it used?'],
 		passage: ['Who is speaking here?', 'Why does it matter?', 'Where else is this said?']
@@ -237,7 +237,7 @@
 		if (!currentVerse) return;
 		const { book, chapter, verse } = currentVerse;
 		researchTrigger = verseTrigger ?? null;
-		answer = { request, reference, passage: { book, chapter, firstVerse: verse, lastVerse: verse } };
+		answer = { request, reference, passage: { book, chapter, firstVerse: verse, lastVerse: verse }, shareSelection: !app.isLive(translation) };
 	}
 
 	function closeAnswer() {
@@ -247,10 +247,9 @@
 
 	function highlight(span: Span, color: HighlightColor | null) {
 		const range = sourceSpan(parts, span);
-		if (!currentVerse || !range) return;
+		if (!currentVerse || !range || app.isLive(translation)) return;
 		const verse = currentVerse;
-		if (app.isLive(translation)) app.setSelection(verse);
-		else app.selectWords({ column: 0, translation, span: { ...range, first: verse, last: verse } });
+		app.selectWords({ column: 0, translation, span: { ...range, first: verse, last: verse } });
 		app.dispatch({ type: 'highlight', color });
 		app.setSelection(null);
 		app.saveStudyNow();
@@ -407,13 +406,13 @@
 		</div>
 		{#if mode === 'verses' && current && !app.studyPassage && !app.settingsTab}
 			<Lens bind:this={lens} scope={feed} {reference} text={current.text} {paint} {starters} bind:open={lensOpen}
-				onanswer={showAnswer} ondeeper={() => deeper()} onhighlight={highlight} onnote={() => openNote(verseTrigger)} />
+				onanswer={showAnswer} ondeeper={() => deeper()} onhighlight={highlight} allowHighlight={!app.isLive(translation)} onnote={() => openNote(verseTrigger)} />
 		{/if}
 		{#if answer}
 			{@const session = answer}
 			<Sheet label="Answer about {session.reference}" onclose={closeAnswer}>
 				{#snippet children(close)}
-					<AnswerCard asked={session.request} passage={session.passage} reference={session.reference} ondelete={close} />
+					<AnswerCard asked={session.request} passage={session.passage} reference={session.reference} shareSelection={session.shareSelection} ondelete={close} />
 				{/snippet}
 			</Sheet>
 		{/if}

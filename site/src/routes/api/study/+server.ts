@@ -11,6 +11,7 @@ import { collectResearch, type ResearchPacket } from '#lib/server/study/research
 import { selectDiscoveries } from '#lib/server/study/discoveries.js';
 import { savePacket } from '#lib/server/study/lesson-store.js';
 import { discover } from '#lib/server/study/research.js';
+import { QUESTION_RESEARCH_MS, researchQuestion } from '#lib/server/study/question-research.js';
 import { buildGuide } from '#lib/server/study/guide.js';
 import { discoverTestimonials, mergeTestimonials, reviewedTestimonials } from '#lib/server/study/community.js';
 import { passagePapers, reviewedPapers } from '#lib/server/study/academic.js';
@@ -19,7 +20,7 @@ import { discoverShorts } from '#lib/server/study/shorts.js';
 import { claimShared, isComplete, isStale, readShared, refreshAfter, refreshLockSeconds, releaseShared, sharedKey, writeShared, type SharedStudy } from '#lib/server/study/shared.js';
 
 export const prerender = false;
-export const config = { maxDuration: 90 };
+export const config = { maxDuration: 180 };
 
 const headers = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' };
 const fail = (status: number, error: string) => json({ error }, { status, headers });
@@ -119,7 +120,7 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 		}
 		report('discoveries');
 	})());
-	else if (fetchResources) tasks.push((searchExa ? discover(passage, exaKey!, input.research ? input.question?.trim() : undefined).then(items => ({ items, status: 'complete' as const })) : Promise.resolve<DiscoveryResult<StudySource>>({ items: [], status: exaPermission as Exclude<typeof exaPermission, 'allowed'> }))
+	else if (fetchResources) tasks.push((searchExa ? discover(passage, exaKey!).then(items => ({ items, status: 'complete' as const })) : Promise.resolve<DiscoveryResult<StudySource>>({ items: [], status: exaPermission as Exclude<typeof exaPermission, 'allowed'> }))
 		.then((research) => { result.sources.push(...research.items); discovery.sources = research.status; }, () => {}));
 	await Promise.all(tasks);
 
@@ -135,7 +136,7 @@ async function runStudy(passage: StudyPassage, input: Partial<StudyRequest>, loc
 				question: input.mode === 'ask' ? input.question?.trim() : input.mode === 'explain' ? 'Explain this passage using the reading path and its cited evidence.' : undefined,
 				focus: input.focus?.trim(),
 				previous: input.previous?.trim(),
-				research: input.research,
+				signal,
 				key: aiKey
 			});
 			result.claims = generated.claims;
@@ -231,6 +232,15 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, loc
 		}
 	}
 
+	if (input.mode === 'ask' && input.research === true) {
+		const cancelled = new AbortController();
+		const signal = AbortSignal.any([request.signal, cancelled.signal, AbortSignal.timeout(QUESTION_RESEARCH_MS)]);
+		const aiKey = CHEAPERINFERENCE_API_KEY?.trim() || OPENAI_API_KEY?.trim() || input.aiKey?.trim() || input.openaiKey?.trim();
+		const question = { question: input.question!.trim(), focus: input.focus?.trim(), previous: input.previous?.trim(), style: input.style! };
+		const research = (progress?: Progress) => researchQuestion(passage, question, local, client, aiKey, signal, progress);
+		return input.stream === true ? streamed(research, undefined, cancelled) : json(await research(), { headers });
+	}
+
 	// A shared run finishes even if this reader leaves, so the next reader finds it ready.
 	const signal = open ? AbortSignal.timeout(75_000) : AbortSignal.any([request.signal, AbortSignal.timeout(75_000)]);
 	const execute = async (onProgress?: Progress): Promise<StudyResult> => {
@@ -278,7 +288,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, loc
 };
 
 /** Newline-delimited JSON: progress snapshots as each group lands, then the finished study. */
-function streamed(produce: (onProgress: Progress) => Promise<StudyResult>, finished?: () => void): Response {
+function streamed(produce: (onProgress: Progress) => Promise<StudyResult>, finished?: () => void, cancelled?: AbortController): Response {
 	const encoder = new TextEncoder();
 	const body = new ReadableStream<Uint8Array>({
 		async start(controller) {
@@ -294,7 +304,8 @@ function streamed(produce: (onProgress: Progress) => Promise<StudyResult>, finis
 			} finally {
 				try { controller.close(); } catch { /* Already closed by the reader. */ }
 			}
-		}
+		},
+		cancel() { cancelled?.abort(); }
 	});
 	return new Response(body, { headers: { ...headers, 'content-type': 'application/x-ndjson; charset=utf-8' } });
 }

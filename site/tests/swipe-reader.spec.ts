@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { existsSync, readFileSync, mkdirSync, chmodSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { StudyRequest, StudyResult } from '../src/lib/read/study';
+import type { StudyRequest, StudyResult, StudyStreamEvent } from '../src/lib/read/study';
 
 const authFile = resolve('playwright/.auth/qa-user.json');
 test.use({ serviceWorkers: 'block', actionTimeout: 10_000 });
@@ -110,6 +110,101 @@ test('asks about the exact selected words and researches that question only on r
 	expect(requests[2].question).toBeUndefined();
 });
 
+interface ResearchStreams {
+	requests: StudyRequest[];
+	aborted: boolean[];
+	send: (run: number, event: StudyStreamEvent) => void;
+}
+declare global { interface Window { researchStreams: ResearchStreams } }
+
+test('shows checked question research as it arrives and keeps it visible on stop', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.addInitScript(() => {
+		const fetch = window.fetch.bind(window);
+		const encode = new TextEncoder();
+		const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+		const requests: StudyRequest[] = [];
+		const aborted: boolean[] = [];
+		window.researchStreams = {
+			requests, aborted,
+			send(run, event) {
+				controllers[run].enqueue(encode.encode(JSON.stringify(event) + '\n'));
+				if (event.type === 'done') controllers[run].close();
+			}
+		};
+		window.fetch = (input, init) => {
+			if (input !== '/api/study' || typeof init?.body !== 'string') return fetch(input, init);
+			const payload = JSON.parse(init.body) as StudyRequest;
+			if (!payload.research) return fetch(input, init);
+			const run = requests.push(payload) - 1;
+			const body = new ReadableStream<Uint8Array>({ start(controller) { controllers[run] = controller; } });
+			init.signal?.addEventListener('abort', () => { aborted[run] = true; }, { once: true });
+			return Promise.resolve(new Response(body, { headers: { 'content-type': 'application/x-ndjson' } }));
+		};
+	});
+	const quick: StudyResult = {
+		reference: 'John 3:16', passageText: '', contextText: '',
+		sources: [], claims: [], terms: [], guide: [], videos: [], papers: [], testimonials: [],
+		answer: { text: 'The verse describes how God loved.', sourceIds: [] }
+	};
+	await page.route('**/api/study', route => route.fulfill({ json: quick }));
+	await openSwipe(page);
+	await selectVerseWords(page, 'so loved');
+	await page.getByRole('toolbar', { name: 'Actions for the selection' }).getByRole('button', { name: 'Ask', exact: true }).click();
+	await page.getByRole('textbox', { name: 'Your question about the selected passage' }).fill('What does “so” add here?');
+	await page.getByRole('dialog', { name: 'Ask about the selection' }).getByRole('button', { name: 'Ask', exact: true }).click();
+	const card = page.getByRole('dialog', { name: 'Answer about John 3:16' });
+	await expect(card.getByText(quick.answer!.text)).toBeVisible();
+	await card.getByRole('textbox', { name: 'Ask a follow-up' }).fill('How was that read later?');
+	await card.getByRole('button', { name: 'Send follow-up' }).click();
+	await card.getByRole('button', { name: 'Research this question' }).click();
+	await expect(card.getByRole('heading', { name: 'Research for your question' })).toBeFocused();
+	await expect(card.locator('.research-results summary')).toHaveText(['HistorySearching…', 'AcademiaSearching…', 'TestimoniesSearching…', 'ShortsSearching…']);
+	await expect(card.locator('.writing')).toHaveCount(0);
+	const requests = () => page.evaluate(() => window.researchStreams.requests);
+	expect((await requests())[0]).toMatchObject({
+		question: 'How was that read later?', previous: expect.stringContaining('What does “so” add here?'), research: true, stream: true
+	});
+	const history = card.locator('summary').filter({ hasText: 'History' });
+	await history.focus();
+	const checked: StudyResult = {
+		...quick,
+		discovery: { history: 'complete', sources: 'complete', papers: 'complete', testimonials: 'complete', videos: 'failed' },
+		sources: [{ id: 'history', title: 'A checked historical source', excerpt: 'A contextual excerpt', author: 'An author', kind: 'historical_record',
+			lens: 'Culture and ideas', tradition: null, scope: 'context', url: 'https://example.com/history', location: 'Excerpt', license: 'Link only' }],
+		answer: { text: 'Here is the contextual reading.', sourceIds: ['history'] }
+	};
+	const send = (run: number, event: StudyStreamEvent) => page.evaluate(({ run, event }) => window.researchStreams.send(run, event), { run, event });
+	await send(0, { type: 'progress', result: checked, pending: ['videos'] });
+	await expect(card.getByText(checked.answer!.text)).toBeVisible();
+	await expect(card.getByText('Shorts', { exact: false }).filter({ hasText: 'Searching…' })).toBeVisible();
+	await expect(history).toBeFocused();
+	await expect(card.getByRole('status')).toHaveText('1 research category still searching');
+	await history.press('Enter');
+	await expect(card.getByText('Culture and ideas')).toBeVisible();
+	await card.getByRole('button', { name: 'Stop', exact: true }).click();
+	await expect(card.getByRole('status')).toHaveText('Research stopped');
+	await expect(card.getByText(checked.answer!.text)).toBeVisible();
+	await expect(card.getByText('Culture and ideas')).toBeVisible();
+	expect(await page.evaluate(() => window.researchStreams.aborted[0])).toBe(true);
+	await card.getByRole('button', { name: 'Try again', exact: true }).click();
+	await expect.poll(async () => (await requests()).length).toBe(2);
+	expect((await requests())[1]).toEqual((await requests())[0]);
+	await send(0, { type: 'done', result: checked });
+	await expect(card.getByText(checked.answer!.text)).toHaveCount(0);
+	const final = { ...checked, answer: { text: 'This is the new answer.', sourceIds: ['history'] } };
+	await send(1, { type: 'done', result: final });
+	await expect(card.getByText(final.answer.text)).toBeVisible();
+	await expect(card.getByRole('status')).toHaveText('Research complete');
+	await expect(card.locator('summary').filter({ hasText: 'Shorts' })).toContainText('Search could not finish');
+	await expect(card.getByText(quick.answer!.text)).toHaveCount(2);
+	await card.getByRole('button', { name: 'Try again', exact: true }).click();
+	await expect.poll(async () => (await requests()).length).toBe(3);
+	await card.getByRole('button', { name: 'Close', exact: true }).click();
+	await expect(card).toBeHidden();
+	await expect.poll(() => page.evaluate(() => window.researchStreams.aborted[2])).toBe(true);
+});
+
 async function selectVerseWords(page: Page, phrase: string) {
 	await page.locator('.scripture-screen[aria-hidden="false"] blockquote').evaluate((element, text) => {
 		const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -204,8 +299,23 @@ test('keeps the selected verse when changing from a live translation', async ({ 
 	await page.route('**/api/nlt?*', route => route.fulfill({ json: {
 		html: '<verse_export vn="16"><p class="body"><span class="vn">16</span>For God so loved the world.</p></verse_export>'
 	} }));
+	let asked: StudyRequest | undefined;
+	await page.route('**/api/study', route => {
+		asked = route.request().postDataJSON() as StudyRequest;
+		return route.fulfill({ json: { guide: [], sources: [], answer: { text: 'An answer about the passage.', sourceIds: [] } } });
+	});
 	await page.goto('/read/nlt/john/3?reader=swipe#v16');
 	await expect(page.locator('.scripture-screen[aria-hidden="false"]')).toHaveAttribute('aria-label', 'John 3:16');
+	await selectVerseWords(page, 'so loved');
+	const actions = page.getByRole('toolbar', { name: 'Actions for the selection' });
+	await expect(actions.getByRole('button', { name: 'Highlight', exact: true })).toHaveCount(0);
+	await actions.getByRole('button', { name: 'Ask', exact: true }).click();
+	await page.getByRole('textbox', { name: 'Your question about the selected passage' }).fill('What does the passage mean?');
+	await page.getByRole('dialog', { name: 'Ask about the selection' }).getByRole('button', { name: 'Ask', exact: true }).click();
+	const answer = page.getByRole('dialog', { name: 'Answer about John 3:16' });
+	await expect(answer.getByText('An answer about the passage.')).toBeVisible();
+	expect(asked?.focus).toBeUndefined();
+	await answer.getByRole('button', { name: 'Close', exact: true }).click();
 	await page.getByRole('button', { name: 'Reading preferences' }).click();
 	const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
 	await settings.getByRole('tab', { name: 'Translations', exact: true }).click();

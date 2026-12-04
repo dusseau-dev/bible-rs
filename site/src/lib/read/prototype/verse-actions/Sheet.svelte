@@ -45,7 +45,7 @@
 		<span class="grip"></span>
 		<button type="button" class="x" aria-label="Close" onclick={close}><Icon name="close" size={16} heavy /></button>
 	</div>
-	<div class="content">{@render children(close)}</div>
+	<div class="content" data-answer-scroll>{@render children(close)}</div>
 </div>
 
 <style>

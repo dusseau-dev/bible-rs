@@ -32,6 +32,9 @@ function allowed(url: string, domains: string[]): boolean {
  try { const u = new URL(url); return u.protocol === 'https:' && !u.username && !u.password && !u.port && domains.some(d => u.hostname === d || u.hostname.endsWith(`.${d}`)); } catch { return false; }
 }
 export const researchHostAllowed = (url: string) => allowed(url, FOUNDATION);
+export function sourceDocument(source: StudySource, at: string): ResearchDocument {
+ return { source, role: 'foundation', contentLevel: 'excerpt', publishedAt: null, retrievedAt: at, originalWork: source.id, reuse: { license: source.license, licenseUrl: null } };
+}
 function canonical(url: string): string { const u = new URL(url); u.hash = ''; for (const k of [...u.searchParams.keys()]) if (k.startsWith('utm_')) u.searchParams.delete(k); return u.href; }
 export function boundPacket(packet: ResearchPacket): ResearchPacket {
  let remaining = 48_000;
@@ -55,15 +58,24 @@ function documents(hits: Hit[], at: string): ResearchDocument[] {
   return [{ source: { id: `research:${createHash('sha256').update(url).digest('hex').slice(0, 20)}`, title: (h.title || new URL(url).hostname).slice(0, 200), author: (h.author || new URL(url).hostname).slice(0, 150), kind: 'academic' as const, tradition: traditionForDomain(url), scope: 'related' as const, url, location: 'Retrieved excerpt; passage relevance requires review', license: 'Link and limited excerpt', excerpt }, role: 'foundation' as const, contentLevel: 'excerpt' as const, publishedAt: h.publishedDate || null, retrievedAt: at, originalWork: doi && /^10\.\d{4,9}\/\S+$/.test(doi) ? `doi:${doi}` : url, reuse: { license: 'Link and limited excerpt', licenseUrl: null } }];
  });
 }
+async function searchHits(query: string, domains: string[], key: string, signal: AbortSignal, maxCharacters: number): Promise<Hit[]> {
+ const response = await fetch('https://api.exa.ai/search', {
+  method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key },
+  signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+  body: JSON.stringify({ query, type: 'lite', numResults: 6, includeDomains: domains,
+   ...(maxCharacters ? { contents: { text: { maxCharacters, includeHtmlTags: false }, highlights: true } } : {}) })
+ });
+ if (!response.ok) throw new Error('Search unavailable');
+ const data = await response.json();
+ return Array.isArray(data?.results) ? data.results.slice(0, 6).map(normalizeHit).filter((hit: Hit | null): hit is Hit => !!hit && allowed(hit.url!, domains)) : [];
+}
+
 async function search(query: string, domains: string[], address: string, key: string | undefined, signal: AbortSignal, leads = false): Promise<{ hits: Hit[]; status: DiscoveryBundle['research']['scholarship'] }> {
  if (!key) return { hits: [], status: 'disabled' };
  const grant = await allowDiscovery(address);
  if (grant !== 'allowed') return { hits: [], status: grant };
  try {
-  const response = await fetch('https://api.exa.ai/search', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key }, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]), body: JSON.stringify({ query, type: 'lite', numResults: 6, includeDomains: domains, ...(leads ? {} : { contents: { text: { maxCharacters: 6000, includeHtmlTags: false }, highlights: true } }) }) });
-  if (!response.ok) throw new Error('Search unavailable');
-  const data = await response.json();
-  return { hits: Array.isArray(data.results) ? data.results.slice(0, 6).map(normalizeHit).filter((h: Hit | null): h is Hit => !!h && allowed(h.url!, domains)) : [], status: 'complete' };
+  return { hits: await searchHits(query, domains, key, signal, leads ? 0 : 6000), status: 'complete' };
  } catch { return { hits: [], status: 'failed' }; }
 }
 export async function collectResearch(passage: StudyPassage, localSources: StudySource[], address: string, key: string | undefined, signal: AbortSignal): Promise<ResearchPacket> {
@@ -74,10 +86,15 @@ export async function collectResearch(passage: StudyPassage, localSources: Study
   search(`${label} archaeological research manuscript discovery`, NEWS, address, key, signal, true)
  ]);
  const lead = (hits: Hit[]): ResearchLead[] => hits.map(h => ({ title: (h.title || '').slice(0, 200), url: h.url!, publishedAt: h.publishedDate || null }));
- const local = (source: StudySource): ResearchDocument => ({ source, role: 'foundation', contentLevel: 'excerpt', publishedAt: null, retrievedAt: at, originalWork: source.id, reuse: { license: source.license, licenseUrl: null } });
+ const local = (source: StudySource) => sourceDocument(source, at);
  const selected = localSources.filter(s => s.kind === 'scripture').slice(0, 3);
  const retained = [...selected.map(local), ...media.sources.map(local), ...documents(scholarship.hits, at), ...localSources.filter(s => !selected.includes(s)).map(local)];
  return boundPacket({ passage, documents: retained, questions: lead(questions.hits), news: lead(news.hits), images: media.images, retrievedAt: at, evidenceVersion: '', research: { scholarship: scholarship.status, questions: questions.status, news: news.status } });
+}
+
+/** Both question categories share the run's discovery grant. Search only the existing foundation domains. */
+export async function questionDocuments(query: string, key: string, signal: AbortSignal): Promise<ResearchDocument[]> {
+ return documents(await searchHits(query, FOUNDATION, key, signal, 2400), new Date().toISOString());
 }
 export async function extendResearch(packet: ResearchPacket, discovery: Discovery, address: string, key: string | undefined, signal: AbortSignal): Promise<ResearchPacket> {
  const found = await search(`${passageLabel(packet.passage)} ${discovery.title.text} evidence alternative interpretation`, FOUNDATION, address, key, signal);

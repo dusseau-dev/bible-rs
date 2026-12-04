@@ -1,4 +1,5 @@
 import type { DiscoveryBundle } from './discoveries';
+import type { HISTORY_TOPICS } from './history-topics';
 /** The web study panel's public request and response contract. */
 export interface StudyPassage {
 	book: number;
@@ -23,6 +24,7 @@ export interface StudySource {
 	location: string;
 	license: string;
 	excerpt: string;
+	lens?: (typeof HISTORY_TOPICS)[number]['label'];
 }
 
 export interface StudyTerm {
@@ -110,7 +112,7 @@ export interface StudyTestimonial {
 export interface StudyResult {
 	discoveries?: DiscoveryBundle;
 	/** Additive for older clients; completed with no results differs from not searched. */
-	discovery?: Record<DiscoveryKind, DiscoveryStatus>;
+	discovery?: Record<DiscoveryKind, DiscoveryStatus> & { history?: DiscoveryStatus };
 	reference: string;
 	passageText: string;
 	contextText: string;
@@ -129,7 +131,7 @@ export interface StudyResult {
 	refreshAfter?: number;
 }
 
-/** The parts of an open study that arrive separately while it streams. */
+/** The parts of a study that arrive separately while it streams. */
 export type StudyGroup = 'discoveries' | 'testimonials' | 'papers' | 'videos';
 export const STUDY_GROUPS: StudyGroup[] = ['discoveries', 'testimonials', 'papers', 'videos'];
 export type StudyStreamEvent =
@@ -154,7 +156,7 @@ export interface StudyRequest {
 	aiKey?: string;
 	/** Kept for clients using the original request shape. */
 	openaiKey?: string;
-	/** Open mode: answer as newline-delimited JSON events while the study runs. */
+	/** Open and question research modes: return newline-delimited JSON while the study runs. */
 	stream?: boolean;
 	/** Open mode: rerun a stored study that is due for refresh. */
 	refresh?: boolean;

@@ -53,6 +53,7 @@ const passwordHash = await hashPassword('local-test-password-only');
 app = spawn(process.execPath, ['scripts/test-preview.mjs', key, cert], {
 	stdio: 'inherit', env: { ...process.env, NODE_EXTRA_CA_CERTS: cert,
 		AUTH_PASSWORD_HASH: passwordHash, UPSTASH_REDIS_REST_URL: 'https://127.0.0.1:55143', UPSTASH_REDIS_REST_TOKEN: 'local-test-token',
-		CHEAPERINFERENCE_API_KEY: '', OPENAI_API_KEY: '', EXA_API_KEY: '', YOUTUBE_API_KEY: '', OPENALEX_API_KEY: '', NLT_API_KEY: '' }
+		CHEAPERINFERENCE_API_KEY: '', OPENAI_API_KEY: '', EXA_API_KEY: '', YOUTUBE_API_KEY: '', OPENALEX_API_KEY: '', NLT_API_KEY: '',
+		TYPESAFE_API_KEY: '', JEV_PROXY_URL: '', JEV_PROXY_TOKEN: '' }
 });
 app.on('exit', code => { stop(); process.exitCode = code || 0; });

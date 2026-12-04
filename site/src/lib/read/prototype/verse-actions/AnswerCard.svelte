@@ -4,7 +4,8 @@
 	import Extra from './Extra.svelte';
 	import { reducedMotion } from '../../../motion.svelte';
 	import type { AnswerRequest } from './lens/Lens.svelte';
-	import type { StudyPassage, StudyRequest, StudyResult, StudySource } from '../../study';
+	import { STUDY_GROUPS, type DiscoveryStatus, type StudyGroup, type StudyPassage, type StudyRequest, type StudyResult, type StudySource } from '../../study';
+	import { requestStudy } from '../../study-stream';
 
 	type Asked = Pick<AnswerRequest, 'kind' | 'quote' | 'question'>;
 
@@ -12,10 +13,11 @@
 		asked: Asked;
 		reference: string;
 		passage: StudyPassage;
+		shareSelection: boolean;
 		ondelete: () => void;
 	}
 
-	let { asked, reference, passage, ondelete }: Props = $props();
+	let { asked, reference, passage, shareSelection, ondelete }: Props = $props();
 
 	const LABEL: Record<Asked['kind'], string> = { ask: 'Ask', explain: 'Explain', define: 'Define', simplify: 'Simplify' };
 	const PROMPT = {
@@ -34,6 +36,7 @@
 		error?: string;
 		sources: StudySource[];
 		result?: StudyResult;
+		pending?: StudyGroup[];
 	}
 
 	let turns = $state<Turn[]>([]);
@@ -43,6 +46,8 @@
 	/** The card's last element, and whether it is on screen: while it is, the sheet follows the writing. */
 	let end: HTMLElement;
 	let atEnd = true;
+	let card: HTMLElement;
+	let adjustingScroll = false;
 
 	const last = $derived(turns.at(-1));
 	const busy = $derived(last?.state === 'writing');
@@ -54,6 +59,7 @@
 		turn.error = undefined;
 		turn.sources = [];
 		turn.result = undefined;
+		turn.pending = turn.research ? [...STUDY_GROUPS] : undefined;
 		turn.state = 'writing';
 		const show = (value: string) => {
 			turn.shown = value;
@@ -62,8 +68,24 @@
 		try {
 			const request: StudyRequest = {
 				passage, mode: 'ask', style: asked.kind === 'simplify' ? 'simple' : 'standard',
-				question: turn.question, focus: asked.quote.slice(0, 800), previous: turn.previous, research: turn.research === true
+				question: turn.question, focus: shareSelection ? asked.quote.slice(0, 800) : undefined, previous: turn.previous, research: turn.research === true
 			};
+			if (turn.research) {
+				await requestStudy(request, run.signal, event => {
+					if (run.signal.aborted || writing !== run || event.type === 'error') return;
+					preserveScroll();
+					turn.result = event.result;
+					turn.pending = event.type === 'progress' ? event.pending : [];
+					if (!turn.shown && event.result.answer) {
+						turn.shown = event.result.answer.text;
+						const ids = new Set(event.result.answer.sourceIds);
+						turn.sources = event.result.sources.filter(source => ids.has(source.id));
+					}
+				});
+				if (writing !== run) return;
+				turn.state = run.signal.aborted ? 'stopped' : 'done';
+				return;
+			}
 			const response = await fetch('/api/study', {
 				method: 'POST', headers: { 'content-type': 'application/json' }, cache: 'no-store',
 				body: JSON.stringify(request), signal: run.signal
@@ -72,9 +94,9 @@
 			if (!response.ok) throw new Error(result.error || 'The answer could not load.');
 			run.signal.throwIfAborted();
 			const fallback = result.guide.filter((step) => step.answer);
-			const answer = result.answer?.text ?? (asked.kind !== 'ask' && !turn.research && turns.length === 1
+			const answer = result.answer?.text ?? (asked.kind !== 'ask' && turns.length === 1
 				? fallback.map((step) => step.answer).join('\n\n') : '');
-			if (!answer && !turn.research) throw new Error(result.message || 'The sources do not support an answer yet.');
+			if (!answer) throw new Error(result.message || 'The sources do not support an answer yet.');
 			const ids = new Set(result.answer?.sourceIds ?? fallback.flatMap((step) => step.sourceIds));
 			turn.sources = result.sources.filter((source) => ids.has(source.id));
 			turn.result = result;
@@ -88,10 +110,39 @@
 			}
 			turn.state = run.signal.aborted ? 'stopped' : 'done';
 		} catch (error) {
+			if (writing !== run) return;
 			turn.state = run.signal.aborted ? 'stopped' : 'error';
 			if (!run.signal.aborted) turn.error = error instanceof Error ? error.message : 'The answer could not load.';
 		}
-		void follow();
+		if (!turn.research) void follow();
+	}
+
+	function stopOrRetry() {
+		if (!last) return;
+		if (busy) {
+			writing?.abort();
+			last.state = 'stopped';
+		} else {
+			void write(last);
+		}
+	}
+
+	/** Keep the first visible piece of content still while a streamed update changes the sheet's height. */
+	function preserveScroll() {
+		const scroll = card.closest<HTMLElement>('[data-answer-scroll]');
+		if (!scroll || adjustingScroll) return;
+		const viewport = scroll.getBoundingClientRect();
+		const anchor = Array.from(card.querySelectorAll('p, summary, li')).find(element => {
+			const rect = element.getBoundingClientRect();
+			return rect.height > 0 && rect.bottom > viewport.top && rect.top < viewport.bottom;
+		});
+		if (!anchor) return;
+		const top = anchor.getBoundingClientRect().top;
+		adjustingScroll = true;
+		void tick().then(() => {
+			adjustingScroll = false;
+			if (anchor.isConnected) scroll.scrollTop += anchor.getBoundingClientRect().top - top;
+		});
 	}
 
 	function ask(question: string, options: { previous?: string; research?: boolean } = {}) {
@@ -109,18 +160,19 @@
 		event.preventDefault();
 		const question = followUp.trim();
 		if (!question || busy) return;
-		const before = turns.findLast((turn) => turn.shown && turn.state === 'done');
+		const before = turns.findLast(turn => turn.shown && (turn.state === 'done' || turn.research));
 		const previous = before ? `${firstQuestion()}\n${before.question}\n${before.shown}`.slice(0, 1400) : undefined;
 		followUp = '';
 		atEnd = true;
 		ask(question, { previous });
 	}
 
-	function research() {
+	async function research() {
 		const turn = last;
 		if (!turn || busy || turn.research) return;
-		atEnd = true;
 		ask(turn.question, { previous: turn.previous, research: true });
+		await tick();
+		Array.from(card.querySelectorAll<HTMLElement>('.research-heading')).at(-1)?.focus();
 	}
 
 	/** The thread as plain text: the words it is about, then each question and answer (Gloss's copy). */
@@ -185,22 +237,45 @@
 			writing?.abort();
 		};
 	});
+
+	function groupStatus(turn: Turn, group: StudyGroup, status: DiscoveryStatus | undefined, count: number) {
+		if (turn.pending?.includes(group)) {
+			if (turn.state === 'stopped') return 'Stopped';
+			if (turn.state === 'writing') return 'Searching…';
+			return 'Search could not finish';
+		}
+		if (status === 'partial') return 'Some sources could not be checked';
+		if (status && status !== 'complete') return 'Search could not finish';
+		return count ? '' : 'No relevant results';
+	}
+
+	function researchStatus(turn: Turn) {
+		if (turn.state === 'stopped') return 'Research stopped';
+		if (turn.state === 'done') return !turn.shown && turn.result?.discovery
+			&& !Object.values(turn.result.discovery).some(status => status === 'complete' || status === 'partial')
+			? 'Research could not finish' : 'Research complete';
+		if (turn.state === 'error') return 'Research could not finish';
+		const remaining = turn.pending?.length ?? 0;
+		if (remaining === STUDY_GROUPS.length) return 'Research started';
+		if (remaining === 1) return '1 research category still searching';
+		return remaining > 1 ? `${remaining} research categories still searching` : 'Checking the research answer';
+	}
 </script>
 
 {#snippet inline(list: Token[])}
 	{#each list as token}{#if token.kind === 'strong'}<strong>{token.text}</strong>{:else if token.kind === 'em'}<em>{token.text}</em>{:else if token.kind === 'cite'}<span class="cite">{token.text}</span>{:else}{token.text}{/if}{/each}
 {/snippet}
 
-{#snippet sourcesFor(label: string, links: { title: string; url: string | null }[])}
+{#snippet sourcesFor(label: string, links: { title: string; url: string | null; lens?: string }[], status: string)}
 	<details>
-		<summary>{label}</summary>
+		<summary>{label}{#if status}<span class="group-status">{status}</span>{/if}</summary>
 		{#if links.length}
-			<ul>{#each links.slice(0, 5) as link}<li>{#if link.url}<a href={link.url} target="_blank" rel="noopener noreferrer">{link.title}</a>{:else}{link.title}{/if}</li>{/each}</ul>
-		{:else}<p>No sources available.</p>{/if}
+			<ul>{#each links.slice(0, 5) as link}<li>{#if link.url}<a href={link.url} target="_blank" rel="noopener noreferrer">{link.title}</a>{:else}{link.title}{/if}{#if link.lens}<span class="group-status">{link.lens}</span>{/if}</li>{/each}</ul>
+		{/if}
 	</details>
 {/snippet}
 
-<article class="card" aria-label="{LABEL[asked.kind]} note on {reference}">
+<article class="card" aria-label="{LABEL[asked.kind]} note on {reference}" bind:this={card}>
 	<header>
 		<span class="label">{LABEL[asked.kind]}</span>
 		<span class="cite">{reference}</span>
@@ -209,21 +284,26 @@
 	{#if asked.quote}<p class="quote">{asked.quote}</p>{/if}
 	{#if asked.question}<p class="question">{asked.question}</p>{/if}
 	{#each turns as turn, index (index)}
-		{#if index > 0}<p class="follow"><Extra name={turn.research ? 'deeper' : 'follow'} size={14} heavy />{turn.research ? 'Research for your question' : turn.question}</p>{/if}
+		{#if turn.research}
+			<h2 class="follow research-heading" tabindex="-1"><Extra name="deeper" size={14} heavy />Research for your question</h2>
+			<p class="question research-question">{turn.question}</p>
+		{:else if index > 0}
+			<p class="follow"><Extra name="follow" size={14} heavy />{turn.question}</p>
+		{/if}
 		<div class="body">
 			{#if turn.shown}
 				{@const shown = turn.shown.replace(/^([\s\S]*?[.!?](?=\s|$)|[\s\S]+$)/, '==$1==')}
 				{@const blocks = shown.split(/\n{2,}/)}
 				{#each blocks as block, at (at)}
-					<p>{#each runs(block) as run}{#if run.key}<mark>{@render inline(run.tokens)}</mark>{:else}{@render inline(run.tokens)}{/if}{/each}{#if turn.state === 'writing' && at === blocks.length - 1}<span class="caret" aria-hidden="true"></span>{/if}</p>
+					<p>{#each runs(block) as run}{#if run.key}<mark>{@render inline(run.tokens)}</mark>{:else}{@render inline(run.tokens)}{/if}{/each}{#if !turn.research && turn.state === 'writing' && at === blocks.length - 1}<span class="caret" aria-hidden="true"></span>{/if}</p>
 				{/each}
-			{:else if turn.state === 'writing'}
+			{:else if !turn.research && turn.state === 'writing'}
 				<div class="writing" aria-hidden="true"><span></span><span></span><span></span></div>
-			{:else if turn.state === 'stopped'}
+			{:else if !turn.research && turn.state === 'stopped'}
 				<p class="nothing">Stopped before the first words.</p>
 			{/if}
 			{#if turn.error}<p class="nothing" role="alert">{turn.error}</p>{/if}
-			{#if turn.state === 'done'}
+			{#if turn.research || turn.state === 'done'}
 				{#if turn.sources.length}
 					<div class="sources" aria-label="Answer sources">
 						{#each turn.sources as source}
@@ -231,15 +311,18 @@
 						{/each}
 					</div>
 				{/if}
-				{#if turn.research && turn.result}
+				{#if turn.research}
 					{@const result = turn.result}
-					{#if result.message && !turn.shown}<p class="nothing">{result.message}</p>{/if}
+					{@const history = result?.sources.filter(source => source.kind === 'historical_record' && source.lens) ?? []}
+					{@const academia = [...(result?.sources.filter(source => source.kind === 'academic' || (source.kind === 'commentary' && source.id.startsWith('research:'))) ?? []), ...(result?.papers ?? [])]}
+					{@const testimonies = result?.testimonials ?? []}
+					{@const videos = result?.videos ?? []}
+					{#if result?.message}<p class="nothing">{result.message}</p>{/if}
 					<div class="research-results">
-						{@render sourcesFor('History', result.sources.filter((source) => source.kind === 'historical_record'))}
-						{@render sourcesFor('Academic sources', [...result.sources.filter((source) => source.kind === 'academic'), ...result.papers])}
-						{@render sourcesFor('Theological commentary', result.sources.filter((source) => source.kind === 'commentary'))}
-						{@render sourcesFor('Testimonies on this passage', result.testimonials)}
-						{@render sourcesFor('Shorts on this passage', result.videos)}
+						{@render sourcesFor('History', history, groupStatus(turn, 'discoveries', result?.discovery?.history, history.length))}
+						{@render sourcesFor('Academia', academia, groupStatus(turn, 'papers', result?.discovery?.papers, academia.length))}
+						{@render sourcesFor('Testimonies', testimonies, groupStatus(turn, 'testimonials', result?.discovery?.testimonials, testimonies.length))}
+						{@render sourcesFor('Shorts', videos, groupStatus(turn, 'videos', result?.discovery?.videos, videos.length))}
 					</div>
 				{/if}
 			{/if}
@@ -247,10 +330,10 @@
 	{/each}
 	<footer>
 		<span class="receipt">Based on the World English Bible</span>
-		{#if busy}
-			<button type="button" aria-label="Stop" title="Stop" onclick={() => writing?.abort()}><span class="stop"></span></button>
-		{:else}
-			<button type="button" aria-label="Try again" title="Try again" onclick={() => last && write(last)}><Icon name="retry" size={14} heavy /></button>
+		<button type="button" aria-label={busy ? 'Stop' : 'Try again'} title={busy ? 'Stop' : 'Try again'} onclick={stopOrRetry}>
+			{#if busy}<span class="stop"></span>{:else}<Icon name="retry" size={14} heavy />{/if}
+		</button>
+		{#if !busy}
 			<button type="button" class:copied aria-label={copied ? 'Copied' : 'Copy'} title="Copy" onclick={copy}><Icon name={copied ? 'check' : 'copy'} size={14} heavy /></button>
 			<button type="button" aria-label="Delete" title="Delete" onclick={ondelete}><Icon name="trash" size={14} heavy /></button>
 		{/if}
@@ -275,7 +358,8 @@
 		/>
 		<button type="submit" class="send" aria-label="Send follow-up" disabled={busy || !followUp.trim()}><Icon name="arrow-right" size={14} heavy /></button>
 	</form>
-	<p class="sr-only" role="status">{busy ? 'Writing the answer' : last?.state === 'stopped' ? 'Stopped' : last?.state === 'done' ? 'Answer ready' : ''}</p>
+	<p class="sr-only" role="status">{last?.research ? researchStatus(last)
+		: busy ? 'Writing the answer' : last?.state === 'stopped' ? 'Stopped' : last?.state === 'done' ? 'Answer ready' : ''}</p>
 </article>
 
 <style>
@@ -339,9 +423,11 @@
 	.sources a, .research-results a { color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
 	.card .research-action { display:flex; align-items:center; gap:8px; min-height:44px; color:var(--accent); font-weight:600; font-size:13px; }
 	.research-results { margin-top:10px; }
+	.research-question { margin-top:6px; }
 	.research-results details { border-top:1px solid var(--separator); }
 	.research-results summary { display:list-item; align-content:center; min-height:44px; cursor:pointer; font-size:13px; font-weight:600; }
-	.research-results ul, .research-results p { padding-bottom:10px; }
+	.research-results ul { padding-bottom:10px; }
+	.group-status { display:inline-block; margin-inline-start:8px; color:var(--ink-2); font-size:12px; font-weight:400; }
 	.card footer button::after { inset:-8px -8px; }
 	.card footer button + button { margin-left:16px; }
 

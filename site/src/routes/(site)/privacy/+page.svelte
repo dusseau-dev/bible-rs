@@ -15,7 +15,7 @@
 	<link rel="canonical" href={url} />
 </svelte:head>
 
-<Doc heading="Privacy policy" meta="Updated 23 November 2026. Covers this private web reader and the unchanged native Bible apps.">
+<Doc heading="Privacy policy" meta="Updated 4 December 2026. Covers this private web reader and the native Bible apps.">
 	<p class="lede">
 		This website is a private reader for one owner. Sign-in and optional study requests use the
 		server. Your saved highlights, notes, bookmarks, and imported translations stay in your browser.
@@ -74,9 +74,12 @@
 		Opening passage study sends the passage reference to this server. When enabled, additional
 		sources, testimonial links, and TikTok and Instagram short videos are searched through Exa,
 		Shorts metadata through YouTube, TikTok video details through TikTok's public embed service, and
-		publication metadata through OpenAlex. AI explanations send the selected passage, surrounding
-		text, cited evidence, and any question you type to the configured CheaperInference or OpenAI
-		provider. Saved notes and your reading library are not included. Per-request API keys, when
+		publication metadata and available abstracts through OpenAlex. AI explanations send the passage,
+		surrounding text, cited evidence, and any question you type to the configured CheaperInference
+		or OpenAI provider. An answer can include selected words from a downloaded translation and a
+		bounded part of the previous exchange. Question-driven web searches use public topic terms and
+		the passage reference. If enabled, TypeSafe checks History excerpts using those public terms.
+		Saved notes and your reading library are not included. Per-request API keys, when
 		used, are sent to the server but are not saved in your library.
 	</p>
 	<p>

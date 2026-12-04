@@ -48,10 +48,11 @@
 		/** The reader wants the app's own study of the verse. */
 		ondeeper: () => void;
 		onhighlight?: (span: Span, color: HighlightColor | null) => void;
+		allowHighlight?: boolean;
 		onnote?: () => void;
 	}
 
-	let { scope, reference, text, paint, starters, open = $bindable(false), docked = $bindable(false), onanswer, ondeeper, onhighlight, onnote }: Props = $props();
+	let { scope, reference, text, paint, starters, open = $bindable(false), docked = $bindable(false), onanswer, ondeeper, onhighlight, allowHighlight = true, onnote }: Props = $props();
 
 	/**
 	 * An open lens: the words it is on and what it is doing. A `live` one follows the native
@@ -516,7 +517,9 @@
 
 <!-- What follows the actions: the colours, the note and the eraser of a highlight, or the highlighter and a note for fresh words. -->
 {#snippet tail()}
-	{#if existing}
+	{#if !allowHighlight}
+		<button type="button" class="lens-btn icon dim" data-leads="note" aria-label="Reflect on this verse" onclick={() => enter('note')}>{@render glyph('note', 15, 2)}</button>
+	{:else if existing}
 		<div class="tones" role="radiogroup" aria-label="Highlight colour">{@render tones(existing.color, true)}</div>
 		<button type="button" class="lens-btn icon dim" data-leads="note" aria-label={onnote ? 'Reflect on this verse' : existing.note ? 'Edit note' : 'Add a note'} onclick={() => enter('note')}>{@render glyph('note', 15, 2)}</button>
 		<button type="button" class="lens-btn icon dim" aria-label="Remove highlight" onclick={erase}>{@render glyph('erase', 15, 2)}</button>

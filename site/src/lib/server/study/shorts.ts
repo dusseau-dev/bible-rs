@@ -3,6 +3,7 @@ import { BOOKS } from '#lib/read/books.js';
 import type { DiscoveryResult, DiscoveryStatus, StudyPassage, StudyVideo } from '#lib/read/study.js';
 import { discoverPassageVideos, passageScope } from './youtube.js';
 import { httpFailure, searchFailed } from './search-log.js';
+import type { QuestionSearch } from './research.js';
 
 /** TikTok thumbnail URLs are signed and expire, so social results are cached for a day, not a week. */
 const CACHE_SECONDS = 24 * 60 * 60;
@@ -49,10 +50,11 @@ export function shortsFromHits(hits: ExaHit[], p: StudyPassage): StudyVideo[] {
 }
 
 /** TikTok's public oEmbed confirms the video is still public and supplies its caption, creator and poster. */
-async function withTikTokEmbed(video: StudyVideo): Promise<StudyVideo | null> {
+async function withTikTokEmbed(video: StudyVideo, signal?: AbortSignal): Promise<StudyVideo | null> {
 	if (video.platform !== 'tiktok') return video;
 	try {
-		const response = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(video.url)}`, { signal: AbortSignal.timeout(5_000) });
+		const timeout = AbortSignal.timeout(5_000);
+		const response = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(video.url)}`, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
 		if (!response.ok) { searchFailed('tiktok-preview', await httpFailure(response)); return null; }
 		const body = await response.json() as { title?: string; author_name?: string; thumbnail_url?: string };
 		const thumbnail = body.thumbnail_url?.startsWith('https://') ? body.thumbnail_url : undefined;
@@ -60,26 +62,28 @@ async function withTikTokEmbed(video: StudyVideo): Promise<StudyVideo | null> {
 	} catch (cause) { searchFailed('tiktok-preview', cause); return null; }
 }
 
-export async function discoverSocialShorts(p: StudyPassage, key: string): Promise<DiscoveryResult<StudyVideo>> {
+export async function discoverSocialShorts(p: StudyPassage, key: string, research?: QuestionSearch): Promise<DiscoveryResult<StudyVideo>> {
 	const cacheKey = `bible:study:social-shorts:v1:${p.book}:${p.chapter}:${p.firstVerse}:${p.lastVerse}`;
-	if (redis) try { const cached = await redis.get<StudyVideo[]>(cacheKey); if (cached) return { items: cached, status: 'complete' }; }
+	if (!research && redis) try { const cached = await redis.get<StudyVideo[]>(cacheKey); if (cached) return { items: cached, status: 'complete' }; }
 	catch { /* Search can still proceed. */ }
 	try {
+		const timeout = AbortSignal.timeout(10_000);
 		const response = await fetch('https://api.exa.ai/search', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json', 'x-api-key': key },
 			body: JSON.stringify({
-				query: `${BOOKS[p.book].name} ${p.chapter}:${p.firstVerse} Bible verse short video`, type: 'auto', numResults: 20, moderation: true,
+				query: research?.query ?? `${BOOKS[p.book].name} ${p.chapter}:${p.firstVerse} Bible verse short video`, type: 'auto', numResults: 20, moderation: true,
 				includeDomains: ['tiktok.com', 'instagram.com'], contents: { text: { maxCharacters: 500 } }
 			}),
-			signal: AbortSignal.timeout(10_000)
+			signal: research ? AbortSignal.any([research.signal, timeout]) : timeout
 		});
 		if (!response.ok) { searchFailed('exa-social', await httpFailure(response)); return { items: [], status: 'failed' }; }
 		const hits = (await response.json() as { results?: ExaHit[] }).results ?? [];
-		const checked = await Promise.all(shortsFromHits(hits, p).slice(0, 8).map(withTikTokEmbed));
+		const eligible = research ? hits.filter(hit => research.matches(`${hit.title ?? ''} ${hit.text ?? ''}`)) : hits;
+		const checked = await Promise.all(shortsFromHits(eligible, p).slice(0, 8).map(video => withTikTokEmbed(video, research?.signal)));
 		const items = checked.filter((video): video is StudyVideo => video !== null).slice(0, 6);
-		if (redis) try { await redis.set(cacheKey, items, { ex: CACHE_SECONDS }); } catch { /* Search results still work. */ }
-		return { items, status: 'complete' };
+		if (!research && redis) try { await redis.set(cacheKey, items, { ex: CACHE_SECONDS }); } catch { /* Search results still work. */ }
+		return { items, status: research && checked.includes(null) ? (items.length ? 'partial' : 'failed') : 'complete' };
 	} catch (cause) { searchFailed('exa-social', cause); return { items: [], status: 'failed' }; }
 }
 
@@ -98,10 +102,10 @@ export function interleave(...lists: StudyVideo[][]): StudyVideo[] {
 }
 
 /** YouTube Shorts through the YouTube Data API, TikTok and Instagram Reels through Exa when the reader may search it. */
-export async function discoverShorts(p: StudyPassage, youtubeKey: string | undefined, client: string, exaKey?: string): Promise<DiscoveryResult<StudyVideo>> {
+export async function discoverShorts(p: StudyPassage, youtubeKey: string | undefined, client: string, exaKey?: string, research?: QuestionSearch, exaStatus: DiscoveryStatus = 'disabled'): Promise<DiscoveryResult<StudyVideo>> {
 	const [youtube, social] = await Promise.all([
-		discoverPassageVideos(p, youtubeKey, client),
-		exaKey ? discoverSocialShorts(p, exaKey) : Promise.resolve<DiscoveryResult<StudyVideo>>({ items: [], status: 'disabled' })
+		discoverPassageVideos(p, youtubeKey, client, research),
+		exaKey ? discoverSocialShorts(p, exaKey, research) : Promise.resolve<DiscoveryResult<StudyVideo>>({ items: [], status: exaStatus })
 	]);
 	return { items: interleave(youtube.items, social.items), status: combinedStatus([youtube.status, social.status]) };
 }
